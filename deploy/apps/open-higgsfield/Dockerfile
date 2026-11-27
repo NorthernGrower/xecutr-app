@@ -1,0 +1,22 @@
+# OpenHiggsfield (github.com/wide-trace/open-higgsfield) on this server.
+#
+# A Next.js 16 studio: it builds with pnpm and serves with `next start`. The
+# generation itself needs a platform key, passed at run time as
+# OPEN_HIGGSFIELD_READ_WRITE_TOKEN (and HF_API_BASE_URL when it is not the
+# default); with neither, the studio loads and generation reports the missing key.
+FROM node:22-slim
+
+WORKDIR /app
+
+RUN corepack enable
+
+# Dependencies first, so a code change does not reinstall them.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+
+COPY . .
+
+RUN pnpm build
+
+EXPOSE 3000
+CMD ["pnpm", "start", "--", "-H", "0.0.0.0", "-p", "3000"]
