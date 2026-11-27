@@ -47,6 +47,8 @@ const FRONT = new URL(process.env.FRONTEND_ORIGIN || 'http://127.0.0.1:8082');
 const BACKEND = new URL(process.env.BASE44_BACKEND || 'https://base44.app');
 const UPLOAD_DIR = '/tmp/xecutr-uploads';
 const MEDIA = new URL(process.env.MEDIA_URL || 'http://127.0.0.1:8090');
+/** The OpenHiggsfield studio, served under /higgs on this domain. */
+const HIGGS = new URL(process.env.HIGGS_URL || 'http://127.0.0.1:3000');
 
 /** Turns currently generating, by the id the app sent, so they can be paused. */
 const ACTIVE = new Map();
@@ -785,6 +787,7 @@ const RESERVED_PATHS = new Set([
   'api',
   'media',
   'assets',
+  'higgs',
   'login',
   'register',
   'mfa',
@@ -914,6 +917,10 @@ const server = http.createServer((req, res) => {
   if (pathname === '/api/health' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, name: 'xecutr', time: new Date().toISOString() }));
+  } else if (pathname === '/higgs' || pathname.startsWith('/higgs/')) {
+    // The OpenHiggsfield studio runs in its own container; it already carries
+    // the /higgs prefix in every asset and link, so the path is passed as is.
+    proxy(HIGGS)(req, res);
   } else if (pathname === '/api/project-files' && req.method === 'POST') {
     projectFiles(req, res);
   } else if (pathname === '/api/project-work' && req.method === 'GET') {

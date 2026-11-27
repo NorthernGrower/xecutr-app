@@ -16,6 +16,16 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
+# Served at xecutr.cloud/higgs: Next needs that prefix at build time so its
+# assets, RSC payloads and links all carry it. The upstream config is empty, so
+# replacing it here loses nothing.
+RUN printf '%s\n' \
+    'import type { NextConfig } from "next";' \
+    '' \
+    'const nextConfig: NextConfig = { basePath: "/higgs", assetPrefix: "/higgs" };' \
+    '' \
+    'export default nextConfig;' > next.config.ts
+
 RUN pnpm build
 
 EXPOSE 3000

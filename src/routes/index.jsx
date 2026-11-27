@@ -131,6 +131,16 @@ function WorkspaceEntry() {
                 how it works →
               </Link>
             </p>
+            <p className="mt-2 text-center">
+              <a
+                href="/higgs"
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#b0c4de] transition hover:text-[#0e7490]"
+              >
+                image &amp; video studio →
+              </a>
+            </p>
           </div>
 
           {user ? (
