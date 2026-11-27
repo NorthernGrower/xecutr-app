@@ -38,8 +38,11 @@ visible to the person using the product.
 
 ## Phase 1 — Routing and escalation (the core of the harness)
 
-- [x] Gateway picks a model from the prompt when none is pinned (fast default
-      vs. routed model for long or heavy turns).
+- [x] Gateway picks a model when none is pinned, by the **class of the job**:
+      a heavy turn (`architect`, `refactor`, `audit`, `debug`, `review`, a prompt
+      over 12k characters, or more than eight project files) goes to the
+      strongest model the deployment can reach, then to this server's 9B;
+      everything else keeps the fastest-first walk and lands on the local 3B.
 - [x] Refusal detection: a short reply (under 700 chars) that declines in its
       opening (first 320) is a refusal, curly apostrophe or straight. Every
       candidate holds its opening back — 900 chars for a hosted provider, 160 for

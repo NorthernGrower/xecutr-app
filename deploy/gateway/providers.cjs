@@ -378,6 +378,40 @@ const STRONG = /(120b|70b|72b|67b|405b|397b|deepseek|claude|gpt-oss-120b|gemini-
 const CODER = /(coder|code|codestral|devstral|sonnet)/i;
 const FAST = /(nano|mini|flash|8b|7b|3b|1\.7b|lite)/i;
 
+/* ------------------------------------------------------------------- jobs */
+
+/**
+ * Words that mean the turn is a job, not a question: the sort of work a small
+ * model answers plausibly and wrong.
+ */
+const HEAVY_TASK =
+  /(architect|design|refactor|review|audit|security|optimi[sz]e|migrat|multi-?\s?file|whole project|end to end|debug|explain (why|how))/i;
+
+/** A prompt this large is carrying a project's files, not a conversation. */
+const LONG_TURN = 12000;
+/** This many project files in one turn is work for a model that can hold them. */
+const MANY_FILES = 8;
+
+/**
+ * What kind of turn this is, and why — the class decides the route.
+ *
+ *   heavy     the strongest model the deployment can reach answers first,
+ *             whatever it costs in seconds: a refactor answered by a 3B is paid
+ *             for again when it has to be redone.
+ *   standard  the fastest reachable model answers, which is what most turns want.
+ *
+ * `why` is the routing strip's words, so it says "many project files" rather
+ * than a vague "auto".
+ */
+function classifyJob({ text, promptChars = 0, fileCount = 0 } = {}) {
+  const asked = String(text || '');
+  if (HEAVY_TASK.test(asked)) return { effort: 'heavy', why: 'heavy task' };
+  if (promptChars >= LONG_TURN) return { effort: 'heavy', why: 'long turn' };
+  if (fileCount >= MANY_FILES) return { effort: 'heavy', why: 'many project files' };
+  return { effort: 'standard', why: 'fastest available' };
+}
+
+
 /** Higher is better. Used only to order what each provider actually offers. */
 const scoreModel = (id) => {
   let score = 50;
@@ -512,7 +546,7 @@ async function catalog(clientKeys) {
  * is what keeps unrestricted work possible; `reason` is what the reply's
  * routing strip shows, so it has to be true.
  */
-function candidates({ providerId, model, clientKeys, catalogue, hasImages = false }) {
+function candidates({ providerId, model, clientKeys, catalogue, hasImages = false, job }) {
   const listed_ = catalogue?.providers || [];
   const pinned = typeof providerId === 'string' ? providerId.trim() : '';
 
@@ -543,9 +577,22 @@ function candidates({ providerId, model, clientKeys, catalogue, hasImages = fals
     }
   }
 
+  const heavy = job?.effort === 'heavy';
+
+  // A paid provider is never chosen automatically — a key on this server is for
+  // the person who put it there, and an auto-routed turn must not spend it.
+  //
+  // A heavy job goes to the provider holding the strongest model, even when it
+  // is slower to reach; everything else keeps the fastest-first order.
   const hosted = listed_
     .filter((p) => !p.local && !p.paid)
-    .sort((a, b) => (SPEED[a.id] ?? 50) - (SPEED[b.id] ?? 50));
+    .sort((a, b) => {
+      if (heavy) {
+        const strongest = scoreModel(b.models[0]?.id || '') - scoreModel(a.models[0]?.id || '');
+        if (strongest !== 0) return strongest;
+      }
+      return (SPEED[a.id] ?? 50) - (SPEED[b.id] ?? 50);
+    });
 
   // Providers with no tokens left right now go last; one that still has room
   // answers instead.
@@ -553,21 +600,26 @@ function candidates({ providerId, model, clientKeys, catalogue, hasImages = fals
   const cooling = hosted.filter((p) => p.cooling);
   const ordered = [...ready, ...cooling];
 
+  const first = heavy ? job?.why || 'heavy task' : 'fastest available';
+  const next = heavy ? 'next strongest' : 'next fastest';
+
   const routes = ordered
     .slice(0, 3)
-    .map((provider, index) =>
-      route(provider, chooseModel(provider, hasImages), index === 0 ? 'fastest available' : 'next fastest'),
-    );
+    .map((provider, index) => route(provider, chooseModel(provider, hasImages), index === 0 ? first : next));
 
-  return [...routes, ...localChain(hasImages, routes[routes.length - 1]?.model)];
+  return [...routes, ...localChain(hasImages, routes[routes.length - 1]?.model, heavy)];
 }
 
 /**
  * This server's models, last in the chain: the fast one first, then the
  * abliterated one. `afterModel` is the model that just failed or refused, so a
  * refusal from a hosted provider really does land here.
+ *
+ * A heavy job gets the stronger model first: on a refactor the 3B's mistakes are
+ * paid for again, and a turn that was going to take a minute anyway has the time.
+ * A pasted image keeps the vision model in front — nothing else can see it.
  */
-function localChain(hasImages, afterModel) {
+function localChain(hasImages, afterModel, heavy = false) {
   const local = catalogs.get('ollama');
   const models = local?.models || [];
   if (!models.length) return [];
@@ -583,7 +635,8 @@ function localChain(hasImages, afterModel) {
 
   const fallback = models.find((m) => m.id === fallbackId) || (hasImages ? vision : null);
 
-  const picks = [fast, fallback].filter((model, index, all) => model && all.indexOf(model) === index);
+  const ordered = heavy && !hasImages ? [fallback, fast] : [fast, fallback];
+  const picks = ordered.filter((model, index, all) => model && all.indexOf(model) === index);
   const escalated = Boolean(afterModel);
 
   return picks
@@ -594,7 +647,12 @@ function localChain(hasImages, afterModel) {
       key: '',
       model: model.id,
       modelLabel: model.label,
-      reason: index === 0 && !escalated ? 'local model' : 'local fallback',
+      reason:
+        index === 0 && !escalated
+          ? heavy
+            ? 'stronger local model'
+            : 'local model'
+          : 'local fallback',
       escalated,
     }));
 }
@@ -933,7 +991,14 @@ const looksLikeRefusal = (text) => {
 async function completeTurn({ messages, system, hasImages = false, providerId, model, clientKeys }) {
   await ensureLocal().catch(() => []);
   const catalogue = await catalog(clientKeys || {});
-  const routes = candidates({ providerId, model, clientKeys: clientKeys || {}, catalogue, hasImages });
+  // Telegram and voice are channels, not conversations: they get no files, but a
+  // heavy ask still deserves the stronger model.
+  const asked = [...(messages || [])].reverse().find((m) => m.role === 'user');
+  const job = classifyJob({
+    text: asked?.text || '',
+    promptChars: (system || '').length + (messages || []).reduce((n, m) => n + (m.text || '').length, 0),
+  });
+  const routes = candidates({ providerId, model, clientKeys: clientKeys || {}, catalogue, hasImages, job });
   if (!routes.length) throw new Error('No model is connected yet.');
 
   let lastError = '';
@@ -973,6 +1038,7 @@ module.exports = {
   apiKeyFor,
   catalog,
   candidates,
+  classifyJob,
   scoreModel,
   streamText,
   discover,

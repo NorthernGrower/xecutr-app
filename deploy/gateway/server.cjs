@@ -360,9 +360,6 @@ const withFileReminder = (text) => {
   return `${text}${FILE_REMINDER}`;
 };
 
-/** Words that mean the turn is worth a stronger model than the fast default. */
-const HEAVY_TASK =
-  /(architect|design|refactor|review|audit|security|optimi[sz]e|migrat|multi-?\s?file|whole project|end to end|debug|explain (why|how))/i;
 /** How much of a hosted reply is held back before it is trusted not to be a refusal. */
 const HEDGE_CHARS = 900;
 /**
@@ -512,12 +509,28 @@ const chatTurn = async (req, res) => {
   // to go.
   await providers.ensureLocal().catch(() => []);
   const catalogue = await providers.catalog(body.keys || {});
+
+  // What kind of turn this is decides the route, not the order of the catalogue:
+  // a heavy job goes to the strongest model the deployment can reach, anything
+  // else to the fastest. Both the words and what travels with the turn count —
+  // a prompt carrying a project's files is heavy even when it asks politely.
+  const job = providers.classifyJob({
+    text: lastUser?.text || '',
+    promptChars:
+      system.length + conversation.reduce((total, message) => total + (message.text || '').length, 0),
+    fileCount: Math.max(
+      Array.isArray(body.files) ? body.files.length : 0,
+      Array.isArray(body.fileIndex) ? body.fileIndex.length : 0,
+    ),
+  });
+
   const routes = providers.candidates({
     providerId: body.providerId,
     model: body.model,
     clientKeys: body.keys || {},
     catalogue,
     hasImages: images.length > 0,
+    job,
   });
 
   if (!routes.length) {
