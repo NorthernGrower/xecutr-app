@@ -120,6 +120,12 @@ npm run build -- --outDir dist.next || fail "The build failed. Paste the lines a
 # Swap only after a successful build: while it builds, visitors keep the running
 # app instead of landing on a half-written one and a missing script file.
 rm -rf dist && mv dist.next dist
+# The Cloudflare plugin writes which worker `vite preview` should serve into
+# .wrangler/deploy/config.json, naming the directory it built into. After the
+# swap that directory is gone and preview refuses to start ("Could not read file:
+# dist.next/server/wrangler.json"), so the record is rewritten to what exists.
+printf '%s\n' '{"configPath":"../../dist/server/wrangler.json","auxiliaryWorkers":[]}' \
+  > .wrangler/deploy/config.json
 
 # -------------------------------------------------------------------- start
 # The app is a TanStack Start SSR build. Depending on how it was exported it may

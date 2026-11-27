@@ -72,6 +72,11 @@ if printf '%s\n' "${changed}" | grep -Eq '^(src|public|package\.json|vite\.confi
     npm run build -- --outDir dist.next
     # Swap only once the build is complete, so nobody is served a half-written app.
     rm -rf dist && mv dist.next dist
+    # The Cloudflare plugin records which worker `vite preview` should serve in
+    # .wrangler/deploy/config.json, naming the directory it built into. After the
+    # swap that one is gone and preview will not start, so point it at the app.
+    printf '%s\n' '{"configPath":"../../dist/server/wrangler.json","auxiliaryWorkers":[]}' \
+        > .wrangler/deploy/config.json
 fi
 
 # Restart a service only when its inputs changed.
