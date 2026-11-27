@@ -17,10 +17,11 @@
  *
  * The studio's model names are rich — Flux, Kling, Seedance, Soul … — and this
  * box has one image model and one video model. A model name therefore chooses
- * only what is made: a still, or a clip. The prompt, resolution and duration it
- * sends are honoured as far as those two models reach, and what they cannot do
- * (a start frame, a reference video, 720p, sound) is dropped rather than
- * failed, so a generation always comes back with something to look at.
+ * only what is made: a still, or a clip. A still is made at the size the studio
+ * asked for; a clip is one second long whatever it asked for, because that is
+ * what this CPU finishes inside the studio's ten-minute watch. What the models
+ * cannot do at all (a start frame, a reference video, sound) is dropped rather
+ * than failed, so a generation always comes back with something to look at.
  *
  * Environment:
  *   HIGGS_ADAPTER_KEY  the key the studio must send, as `id:secret` (required)
@@ -30,21 +31,21 @@
 /** Seconds the studio asks for, made at this many frames per second. */
 const CLIP_FPS = 8;
 
-/** AnimateDiff here starts at 8 frames and stops at 32. */
-const MIN_FRAMES = 8;
-const MAX_FRAMES = 32;
+/**
+ * What a clip costs here, measured: AnimateDiff-Lightning at 512 px and four
+ * steps spends over eight minutes on its first step alone, so the studio's
+ * ten-minute watch would give up on it. One second at 320 px in two steps comes
+ * back in a few minutes, which is what this box can promise.
+ */
+const CLIP_FRAMES = 8;
+const CLIP_STEPS = 2;
+const CLIP_SIZE = 320;
 
 /** The media service takes at most 1200 characters of prompt. */
 const MAX_PROMPT = 1200;
 
-/**
- * The media service's own sizes, by the resolution the studio asked for. Its
- * limits are 768 for a still and 640 for a clip; everything is square.
- */
-const SIZES = {
-  image: { '1k': 512, '2k': 640, '4k': 768 },
-  video: { '480p': 384, '720p': 512, '1080p': 640, '4k': 640 },
-};
+/** Its own sizes, by the resolution the studio asked for; everything is square. */
+const IMAGE_SIZES = { '1k': 512, '2k': 640, '4k': 768 };
 
 /** The media service's statuses, in the words the studio's poll understands. */
 const STATE = { queued: 'queued', running: 'running', done: 'completed', error: 'failed' };
@@ -95,33 +96,26 @@ module.exports = function createHiggs(options) {
    */
   const isClip = (model) => /video|motion-control|camera-control/i.test(model);
 
-  const sizeFor = (kind, resolution) => SIZES[kind][String(resolution || '').toLowerCase()] || 512;
-
-  /**
-   * The studio asks for seconds of video at 24–30 fps; this box makes at most
-   * 32 frames, which is four seconds at eight — the longest clip it finishes
-   * inside the studio's ten-minute watch.
-   */
-  const framesFor = (duration) => {
-    const seconds = Number(duration);
-    const frames = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * CLIP_FPS) : 16;
-    return Math.max(MIN_FRAMES, Math.min(MAX_FRAMES, frames));
-  };
+  const sizeFor = (resolution) =>
+    IMAGE_SIZES[String(resolution || '').toLowerCase()] || 512;
 
   const jobFor = (model, body) => {
     const prompt = String(body.prompt || '').trim().slice(0, MAX_PROMPT);
     if (!prompt) throw new Error('a prompt is required');
 
     if (isClip(model)) {
+      // The seconds the studio asked for are what this box cannot give; the
+      // clip it gets is one second, and asking for ten changes nothing.
       return {
         kind: 'video',
         prompt,
-        size: sizeFor('video', body.resolution),
-        frames: framesFor(body.duration),
+        size: CLIP_SIZE,
+        frames: CLIP_FRAMES,
         fps: CLIP_FPS,
+        steps: CLIP_STEPS,
       };
     }
-    return { kind: 'image', prompt, size: sizeFor('image', body.resolution) };
+    return { kind: 'image', prompt, size: sizeFor(body.resolution) };
   };
 
   const publicUrl = (file) => (file ? `${publicBase}/media/${encodeURIComponent(file)}` : '');

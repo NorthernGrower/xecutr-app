@@ -172,7 +172,7 @@ export const HELP = [
     steps: [
       "Every model in its list — Flux, Kling, Seedance, Soul — makes a still or a clip on the server: the name chooses which, not a paid generation API.",
       "It asks for a platform key once; that is HIGGS_ADAPTER_KEY from /root/.xecutr-higgs.env on the server.",
-      "There is no GPU here, so a clip is at most four seconds at 512 px, and a still takes about a minute.",
+      "There is no GPU here, so a clip is one second at 320 px whatever the studio asks for, and a still takes about a minute.",
       "A start frame, a reference video, sound and 720p are dropped rather than failed, so a generation always comes back with something.",
     ],
   },
