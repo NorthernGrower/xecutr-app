@@ -27,7 +27,7 @@
  * Environment:
  *   PORT             public port                    (default 8080)
  *   OLLAMA_BASE_URL  OpenAI-compatible base         (default http://127.0.0.1:11434/v1)
- *   OLLAMA_MODEL     local default model            (default qwen2.5-coder:7b)
+ *   OLLAMA_MODEL     local default model            (default the abliterated 3B coder)
  *   OLLAMA_FALLBACK_MODEL local abliterated model used when a turn is refused
  *   GROQ_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY, CEREBRAS_API_KEY,
  *   ZAI_API_KEY, OPENROUTER_API_KEY, LLM7_API_KEY, GITHUB_MODELS_TOKEN,
@@ -50,7 +50,7 @@ const createHiggs = require('./higgs.cjs');
 
 const PORT = Number(process.env.PORT || '8080');
 const OLLAMA = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
-const DEFAULT_MODEL = process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b';
+const DEFAULT_MODEL = process.env.OLLAMA_MODEL || 'huihui_ai/qwen2.5-coder-abliterate:3b-instruct-q4_K_M';
 const FRONT = new URL(process.env.FRONTEND_ORIGIN || 'http://127.0.0.1:8082');
 const BACKEND = new URL(process.env.BASE44_BACKEND || 'https://base44.app');
 const UPLOAD_DIR = '/tmp/xecutr-uploads';

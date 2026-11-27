@@ -59,7 +59,7 @@ const PROVIDERS = [
     freeTier: true,
     keyless: true,
     local: true,
-    defaultModel: process.env.OLLAMA_MODEL || 'qwen2.5-coder:7b',
+    defaultModel: process.env.OLLAMA_MODEL || 'huihui_ai/qwen2.5-coder-abliterate:3b-instruct-q4_K_M',
     note: 'Runs the models pulled on this server. Private, free, and the fallback when a hosted model refuses a turn.',
   },
   {

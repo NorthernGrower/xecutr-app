@@ -38,15 +38,15 @@ export const PROVIDERS = [
     id: "ollama",
     label: "Ollama (this server)",
     baseURL: null,
-    defaultModel: "qwen2.5-coder:7b",
+    defaultModel: "huihui_ai/qwen2.5-coder-abliterate:3b-instruct-q4_K_M",
     connect: "https://ollama.com",
     free: true,
     /** Pulled on the host that runs the gateway — no key, no quota. */
     models: [
+      "huihui_ai/qwen2.5-coder-abliterate:3b-instruct-q4_K_M",
       "qwen2.5-coder:7b",
       "huihui_ai/qwen3.5-abliterated:9b-OmniCoder",
       "qwen2.5-coder:3b",
-      "llama3.2:3b",
     ],
   },
   {

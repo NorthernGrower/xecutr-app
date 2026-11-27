@@ -18,7 +18,7 @@ const RESTART = [
   "-e FRONTEND_URL=https://xecutr.cloud",
   "-e FRONTEND_ORIGIN=http://127.0.0.1:8082",
   "-e OLLAMA_BASE_URL=http://127.0.0.1:11434/v1",
-  "-e OLLAMA_MODEL=qwen2.5-coder:7b",
+  "-e OLLAMA_MODEL=huihui_ai/qwen2.5-coder-abliterate:3b-instruct-q4_K_M",
   "-e OLLAMA_FALLBACK_MODEL=huihui_ai/qwen3.5-abliterated:9b-OmniCoder",
   "-e MEDIA_URL=http://127.0.0.1:8090",
   "xecutr >/dev/null",
