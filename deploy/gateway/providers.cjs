@@ -579,13 +579,16 @@ function candidates({ providerId, model, clientKeys, catalogue, hasImages = fals
 
   const heavy = job?.effort === 'heavy';
 
-  // A paid provider is never chosen automatically — a key on this server is for
-  // the person who put it there, and an auto-routed turn must not spend it.
+  // A cheap turn never spends a key someone put on this server: only free
+  // providers are auto-routed, and a paid one has to be pinned. A heavy job is
+  // the exception — it is the work the key was put there for — unless
+  // GATEWAY_PAID_JOBS=off says to keep even those free.
   //
-  // A heavy job goes to the provider holding the strongest model, even when it
-  // is slower to reach; everything else keeps the fastest-first order.
+  // A heavy job then goes to the provider holding the strongest model, even when
+  // it is slower to reach; everything else keeps the fastest-first order.
+  const paidAllowed = heavy && process.env.GATEWAY_PAID_JOBS !== 'off';
   const hosted = listed_
-    .filter((p) => !p.local && !p.paid)
+    .filter((p) => !p.local && (!p.paid || paidAllowed))
     .sort((a, b) => {
       if (heavy) {
         const strongest = scoreModel(b.models[0]?.id || '') - scoreModel(a.models[0]?.id || '');
@@ -603,9 +606,10 @@ function candidates({ providerId, model, clientKeys, catalogue, hasImages = fals
   const first = heavy ? job?.why || 'heavy task' : 'fastest available';
   const next = heavy ? 'next strongest' : 'next fastest';
 
-  const routes = ordered
-    .slice(0, 3)
-    .map((provider, index) => route(provider, chooseModel(provider, hasImages), index === 0 ? first : next));
+  const routes = ordered.slice(0, 3).map((provider, index) => {
+    const reason = index === 0 ? first : next;
+    return route(provider, chooseModel(provider, hasImages), provider.paid ? `${reason} · paid` : reason);
+  });
 
   return [...routes, ...localChain(hasImages, routes[routes.length - 1]?.model, heavy)];
 }
