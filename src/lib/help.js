@@ -166,6 +166,17 @@ export const HELP = [
     ],
   },
   {
+    id: "studio",
+    title: "Image and video studio",
+    intro: "The studio at /higgs makes stills and clips with this server's own models.",
+    steps: [
+      "Every model in its list — Flux, Kling, Seedance, Soul — makes a still or a clip on the server: the name chooses which, not a paid generation API.",
+      "It asks for a platform key once; that is HIGGS_ADAPTER_KEY from /root/.xecutr-higgs.env on the server.",
+      "There is no GPU here, so a clip is at most four seconds at 512 px, and a still takes about a minute.",
+      "A start frame, a reference video, sound and 720p are dropped rather than failed, so a generation always comes back with something.",
+    ],
+  },
+  {
     id: "admin",
     title: "Admin",
     intro: "The admin page is for whoever the platform marks as admin.",

@@ -15,6 +15,12 @@
  *   POST /api/media/jobs, GET /api/media/jobs/<id>, GET /api/media/health,
  *   GET  /media/<file>
  *
+ * The OpenHiggsfield studio (deploy/apps/open-higgsfield, served at /higgs) can
+ * generate with those same models: this answers its platform contract, so the
+ * studio's own model list drives this box instead of a paid generation API
+ * (deploy/gateway/higgs.cjs):
+ *   POST /api/higgs/<model>, GET /api/higgs/requests/<id>/status
+ *
  * Everything else is proxied: Base44's platform prefixes go to the Base44
  * backend, all app traffic goes to the built front-end (vite preview).
  *
@@ -30,6 +36,7 @@
  *   FRONTEND_ORIGIN  where the app build runs       (default http://127.0.0.1:8082)
  *   BASE44_BACKEND   where Base44's platform lives  (default https://base44.app)
  *   MEDIA_URL        where the media service listens (default http://127.0.0.1:8090)
+ *   HIGGS_ADAPTER_KEY  the OpenHiggsfield studio's key, `id:secret` (see higgs.cjs)
  */
 
 const http = require('node:http');
@@ -39,6 +46,7 @@ const path = require('node:path');
 const providers = require('./providers.cjs');
 const { createTelegram } = require('./telegram.cjs');
 const projects = require('./projects.cjs');
+const createHiggs = require('./higgs.cjs');
 
 const PORT = Number(process.env.PORT || '8080');
 const OLLAMA = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
@@ -772,6 +780,19 @@ const proxy = (target) => (req, res) => {
 const APEX = (process.env.APP_DOMAIN || 'xecutr.cloud').replace(/^www\./, '');
 
 /**
+ * The OpenHiggsfield studio's platform contract, answered by the media service
+ * above: its model names only choose a still or a clip, and the files it makes
+ * come back over the same /media/<file> path the app already serves.
+ */
+const higgs = createHiggs({
+  media: MEDIA,
+  key: process.env.HIGGS_ADAPTER_KEY || '',
+  publicBase: process.env.HIGGS_PUBLIC_BASE || `https://${APEX}`,
+  readBody,
+  unload: unloadModels,
+});
+
+/**
  * First path segments the app owns. A published project is served at
  * `/<slug>`, so its name must never be one of these — the app itself keeps
  * them, and anything else falls through to the app when no project matches.
@@ -939,6 +960,9 @@ const server = http.createServer((req, res) => {
     voiceTurn(pathname, req, res);
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     chatTurn(req, res);
+  } else if (pathname.startsWith('/api/higgs/')) {
+    // The studio's platform contract, answered from the media service.
+    higgs.handle(pathname, req, res);
   } else if (pathname.startsWith('/api/media/') || pathname.startsWith('/media/')) {
     mediaProxy(pathname, req, res);
   } else if (BASE44_PREFIXES.some((p) => pathname.startsWith(p))) {

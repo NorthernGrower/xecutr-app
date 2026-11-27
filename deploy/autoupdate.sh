@@ -113,8 +113,11 @@ if printf '%s\n' "${changed}" | grep -q '^deploy/gateway/'; then
     # A hosted provider key lives in this one file (root-only) and is passed to
     # the container, never to a browser. Absent file: only local models answer.
     GATEWAY_ENV_FILE="${GATEWAY_ENV_FILE:-/root/.xecutr-providers.env}"
+    # The OpenHiggsfield studio's key (deploy/gateway/higgs.cjs), root-only too.
+    HIGGS_ENV_FILE="${HIGGS_ENV_FILE:-/root/.xecutr-higgs.env}"
     env_args=()
-    [ -f "${GATEWAY_ENV_FILE}" ] && env_args=(--env-file "${GATEWAY_ENV_FILE}")
+    [ -f "${GATEWAY_ENV_FILE}" ] && env_args+=(--env-file "${GATEWAY_ENV_FILE}")
+    [ -f "${HIGGS_ENV_FILE}" ] && env_args+=(--env-file "${HIGGS_ENV_FILE}")
     [ -n "$(docker images -q xecutr)" ] && docker run -d --name xecutr \
         --restart unless-stopped --network host \
         "${env_args[@]}" \

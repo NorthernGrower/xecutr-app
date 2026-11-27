@@ -1,0 +1,240 @@
+'use strict';
+
+/**
+ * The OpenHiggsfield platform adapter.
+ *
+ * The studio at /higgs (deploy/apps/open-higgsfield) generates through two
+ * calls against a platform, authorised with `Authorization: Key <id:secret>`:
+ *
+ *   POST <base>/<model>              {prompt, resolution, duration, …}
+ *       -> {request_id, status}
+ *   GET  <base>/requests/<id>/status
+ *       -> {status, images: [{url}]} or {video: {url}}, error}
+ *
+ * This answers both from the media service this machine already runs
+ * (deploy/media), so the studio's own model list drives the models that live
+ * here instead of a paid generation API.
+ *
+ * The studio's model names are rich — Flux, Kling, Seedance, Soul … — and this
+ * box has one image model and one video model. A model name therefore chooses
+ * only what is made: a still, or a clip. The prompt, resolution and duration it
+ * sends are honoured as far as those two models reach, and what they cannot do
+ * (a start frame, a reference video, 720p, sound) is dropped rather than
+ * failed, so a generation always comes back with something to look at.
+ *
+ * Environment:
+ *   HIGGS_ADAPTER_KEY  the key the studio must send, as `id:secret` (required)
+ *   HIGGS_PUBLIC_BASE  where /media/<file> is public (default https://<APP_DOMAIN>)
+ */
+
+/** Seconds the studio asks for, made at this many frames per second. */
+const CLIP_FPS = 8;
+
+/** AnimateDiff here starts at 8 frames and stops at 32. */
+const MIN_FRAMES = 8;
+const MAX_FRAMES = 32;
+
+/** The media service takes at most 1200 characters of prompt. */
+const MAX_PROMPT = 1200;
+
+/**
+ * The media service's own sizes, by the resolution the studio asked for. Its
+ * limits are 768 for a still and 640 for a clip; everything is square.
+ */
+const SIZES = {
+  image: { '1k': 512, '2k': 640, '4k': 768 },
+  video: { '480p': 384, '720p': 512, '1080p': 640, '4k': 640 },
+};
+
+/** The media service's statuses, in the words the studio's poll understands. */
+const STATE = { queued: 'queued', running: 'running', done: 'completed', error: 'failed' };
+
+module.exports = function createHiggs(options) {
+  const media = String(options.media).replace(/\/+$/, '');
+  const key = String(options.key || '').trim();
+  const publicBase = String(options.publicBase || '').replace(/\/+$/, '');
+  const readBody = options.readBody;
+  const unload = options.unload || (() => Promise.resolve());
+
+  const send = (res, status, payload) => {
+    const body = JSON.stringify(payload);
+    res.writeHead(status, {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body),
+      'Cache-Control': 'no-store',
+    });
+    res.end(body);
+  };
+
+  const refuse = (res, status, detail) => send(res, status, { detail });
+
+  /** One call to the media service, as JSON. Its own words become the detail. */
+  const callMedia = async (pathname, init) => {
+    const response = await fetch(`${media}${pathname}`, init);
+    const text = await response.text();
+    let payload = null;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch {
+      payload = null;
+    }
+    if (!response.ok) {
+      const detail = payload && (payload.error || payload.detail);
+      const error = new Error(detail || `the media service answered ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return payload || {};
+  };
+
+  /**
+   * Every clip path the studio's catalog builds contains "video" —
+   * `…/text-to-video`, `…/image-to-video`, `…/reference-to-video`,
+   * `…/video-extend`, `kling-video/v3/motion-control/…`. Everything else in the
+   * catalog is a still.
+   */
+  const isClip = (model) => /video|motion-control|camera-control/i.test(model);
+
+  const sizeFor = (kind, resolution) => SIZES[kind][String(resolution || '').toLowerCase()] || 512;
+
+  /**
+   * The studio asks for seconds of video at 24–30 fps; this box makes at most
+   * 32 frames, which is four seconds at eight — the longest clip it finishes
+   * inside the studio's ten-minute watch.
+   */
+  const framesFor = (duration) => {
+    const seconds = Number(duration);
+    const frames = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * CLIP_FPS) : 16;
+    return Math.max(MIN_FRAMES, Math.min(MAX_FRAMES, frames));
+  };
+
+  const jobFor = (model, body) => {
+    const prompt = String(body.prompt || '').trim().slice(0, MAX_PROMPT);
+    if (!prompt) throw new Error('a prompt is required');
+
+    if (isClip(model)) {
+      return {
+        kind: 'video',
+        prompt,
+        size: sizeFor('video', body.resolution),
+        frames: framesFor(body.duration),
+        fps: CLIP_FPS,
+      };
+    }
+    return { kind: 'image', prompt, size: sizeFor('image', body.resolution) };
+  };
+
+  const publicUrl = (file) => (file ? `${publicBase}/media/${encodeURIComponent(file)}` : '');
+
+  const authorised = (req) => {
+    if (!key) return false;
+    const header = String(req.headers.authorization || '').trim();
+    const match = /^Key\s+(.+)$/i.exec(header);
+    return Boolean(match) && match[1].trim() === key;
+  };
+
+  const health = (res) =>
+    send(res, 200, {
+      ok: Boolean(key),
+      media,
+      base: publicBase,
+      detail: key
+        ? 'the studio sends Authorization: Key <the configured key>'
+        : 'HIGGS_ADAPTER_KEY is not set, so the studio cannot generate',
+    });
+
+  /** POST /api/higgs/<model> — queue one still or one clip, return its id. */
+  const submit = async (model, req, res) => {
+    let body;
+    try {
+      body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+    } catch {
+      return refuse(res, 400, 'the request body is not JSON');
+    }
+
+    let job;
+    try {
+      job = jobFor(model, body);
+    } catch (err) {
+      return refuse(res, 400, err?.message || String(err));
+    }
+
+    // The image and clip models want the RAM Ollama is holding between turns.
+    await Promise.race([unload(), new Promise((resolve) => setTimeout(resolve, 2000))]);
+
+    try {
+      const queued = await callMedia('/api/media/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(job),
+      });
+      if (!queued.id) return refuse(res, 502, 'the media service did not queue the job');
+      send(res, 200, { request_id: queued.id, status: 'queued', status_url: '', cancel_url: '' });
+    } catch (err) {
+      refuse(res, 502, err?.message || String(err));
+    }
+  };
+
+  /** GET /api/higgs/requests/<id>/status — what the job has produced so far. */
+  const status = async (id, res) => {
+    let job;
+    try {
+      job = await callMedia(`/api/media/jobs/${encodeURIComponent(id)}`);
+    } catch (err) {
+      // A job the media service no longer knows is over, not worth retrying.
+      if (err?.status === 404) {
+        return send(res, 200, {
+          request_id: id,
+          status: 'failed',
+          error: 'That request is no longer on this server.',
+        });
+      }
+      return refuse(res, 502, err?.message || String(err));
+    }
+
+    const state = STATE[job.status] || 'running';
+    const payload = { request_id: id, status: state };
+    const url = publicUrl(job.file);
+
+    if (state === 'completed' && url) {
+      // The studio renders an image list or a video element, by surface.
+      if (job.kind === 'video') payload.video = { url };
+      else payload.images = [{ url }];
+    }
+    if (job.status === 'error') payload.error = job.error || 'generation failed';
+
+    send(res, 200, payload);
+  };
+
+  const handle = async (pathname, req, res) => {
+    try {
+      if (pathname === '/api/higgs/health' && req.method === 'GET') return health(res);
+
+      if (!authorised(req)) {
+        return refuse(
+          res,
+          401,
+          key
+            ? 'A platform key is required (Authorization: Key id:secret).'
+            : 'This server has no studio key yet: set HIGGS_ADAPTER_KEY on the gateway.',
+        );
+      }
+
+      const asked = /^\/api\/higgs\/requests\/([^/]+)\/status$/.exec(pathname);
+      if (asked && req.method === 'GET') return await status(decodeURIComponent(asked[1]), res);
+
+      if (req.method === 'POST') {
+        const model = pathname.replace(/^\/api\/higgs\//, '').replace(/\/+$/, '');
+        if (!model || model.includes('..')) return refuse(res, 400, 'Invalid model');
+        return await submit(model, req, res);
+      }
+
+      return refuse(res, 404, 'Not found');
+    } catch (err) {
+      if (!res.headersSent) refuse(res, 500, err?.message || String(err));
+      return undefined;
+    }
+  };
+
+  return { handle };
+};
