@@ -17,9 +17,9 @@
  *
  * The studio's model names are rich — Flux, Kling, Seedance, Soul … — and this
  * box has one image model and one video model. A model name therefore chooses
- * only what is made: a still, or a clip. A still is made at the size the studio
- * asked for; a clip is one second long whatever it asked for, because that is
- * what this CPU finishes inside the studio's ten-minute watch. What the models
+ * only what is made: a still, or a clip. A still is made at the size and shape
+ * the studio asked for; a clip is one second long whatever it asked for, because
+ * that is what this CPU finishes inside the studio's ten-minute watch. What the models
  * cannot do at all (a start frame, a reference video, sound) is dropped rather
  * than failed, so a generation always comes back with something to look at.
  *
@@ -44,8 +44,23 @@ const CLIP_SIZE = 320;
 /** The media service takes at most 1200 characters of prompt. */
 const MAX_PROMPT = 1200;
 
-/** Its own sizes, by the resolution the studio asked for; everything is square. */
+/** Its own sizes, by the resolution the studio asked for. */
 const IMAGE_SIZES = { '1k': 768, '2k': 1024, '4k': 1024 };
+
+/** The shapes the studio offers, as a width-to-height ratio. */
+const ASPECT = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '3:4': 3 / 4 };
+
+/**
+ * A still in the shape it was asked for. The pixel count is held at `size`
+ * squared, so 16:9 costs what a square of that size costs — the wait stays
+ * predictable and the model is not asked for a canvas it was never trained on.
+ */
+const shapeFor = (size, aspect) => {
+  const ratio = ASPECT[String(aspect || '').toLowerCase()] || 1;
+  const root = Math.sqrt(ratio);
+  const side = (value) => Math.max(256, Math.min(1344, Math.round(value / 64) * 64));
+  return { width: side(size * root), height: side(size / root) };
+};
 
 /** The media service's statuses, in the words the studio's poll understands. */
 const STATE = { queued: 'queued', running: 'running', done: 'completed', error: 'failed' };
@@ -115,7 +130,8 @@ module.exports = function createHiggs(options) {
         steps: CLIP_STEPS,
       };
     }
-    return { kind: 'image', prompt, size: sizeFor(body.resolution) };
+    const size = sizeFor(body.resolution);
+    return { kind: 'image', prompt, size, ...shapeFor(size, body.aspect_ratio) };
   };
 
   const publicUrl = (file) => (file ? `${publicBase}/media/${encodeURIComponent(file)}` : '');

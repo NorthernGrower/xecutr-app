@@ -223,6 +223,8 @@ def run_image(job):
     pipe = pipe_for("image")
     steps = int(job["params"].get("steps") or IMAGE_STEPS)
     size = int(job["params"].get("size") or 768)
+    width = int(job["params"].get("width") or size)
+    height = int(job["params"].get("height") or size)
     seed = int(job["params"].get("seed") if job["params"].get("seed") is not None else random.randrange(1, 2**31))
     job["seed"] = seed
 
@@ -231,8 +233,8 @@ def run_image(job):
         prompt=job["prompt"],
         num_inference_steps=steps,
         guidance_scale=IMAGE_GUIDANCE,
-        width=size,
-        height=size,
+        width=width,
+        height=height,
         generator=generator,
         callback_on_step_end=ticker(job, steps),
     )
@@ -471,6 +473,19 @@ def sanitise(body):
 
     size_low, size_high = limits["size"]
     params["size"] = bounded("size", 768 if kind == "image" else 512, size_low, size_high)
+
+    if kind == "image":
+        # A still may be asked for in a shape (16:9, 9:16 …) as well as a size;
+        # the two sides are what the pipeline takes, so they are passed through.
+        for side in ("width", "height"):
+            raw = body.get(side)
+            if raw in (None, ""):
+                continue
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                continue
+            params[side] = max(256, min(1344, (value // 64) * 64))
 
     step_low, step_high = limits["steps"]
     params["steps"] = bounded("steps", IMAGE_STEPS if kind == "image" else 4, step_low, step_high)
