@@ -13,7 +13,11 @@ being generated. Jobs are polled by id; the files they write outlive them.
 
 Environment:
   MEDIA_DATA         where generated files live      (default /data/media)
-  MEDIA_IMAGE_MODEL  text-to-image model             (default stabilityai/sd-turbo)
+  MEDIA_IMAGE_MODEL  text-to-image model             (default stabilityai/sdxl-turbo)
+  MEDIA_IMAGE_STEPS  steps for that model            (default 2)
+  MEDIA_IMAGE_GUIDANCE  CFG for that model           (default 0 — turbo models are
+                       distilled for unconditional guidance; an older SD1.5 model
+                       wants 7 and 20+ steps instead)
   MEDIA_VIDEO_MODEL  animatediff | modelscope        (default animatediff)
   MEDIA_MUSIC_MODEL  text-to-music model             (default facebook/musicgen-small)
   MEDIA_IDLE_UNLOAD  seconds idle before freeing RAM  (default 420)
@@ -36,7 +40,9 @@ from urllib.parse import urlparse
 DATA = Path(os.environ.get("MEDIA_DATA", "/data/media"))
 DATA.mkdir(parents=True, exist_ok=True)
 
-IMAGE_MODEL = os.environ.get("MEDIA_IMAGE_MODEL", "stabilityai/sd-turbo")
+IMAGE_MODEL = os.environ.get("MEDIA_IMAGE_MODEL", "stabilityai/sdxl-turbo")
+IMAGE_STEPS = int(os.environ.get("MEDIA_IMAGE_STEPS", "2"))
+IMAGE_GUIDANCE = float(os.environ.get("MEDIA_IMAGE_GUIDANCE", "0"))
 VIDEO_MODEL = os.environ.get("MEDIA_VIDEO_MODEL", "animatediff")
 IDLE_UNLOAD = int(os.environ.get("MEDIA_IDLE_UNLOAD", "420"))
 PORT = int(os.environ.get("PORT", "8090"))
@@ -49,7 +55,7 @@ MODELSCOPE_MODEL = os.environ.get("MEDIA_MODELSCOPE_MODEL", "damo-vilab/text-to-
 MUSIC_MODEL = os.environ.get("MEDIA_MUSIC_MODEL", "facebook/musicgen-small")
 
 LIMITS = {
-    "image": {"size": (256, 768), "steps": (1, 8)},
+    "image": {"size": (256, 1024), "steps": (1, 8)},
     "video": {"size": (256, 640), "steps": (1, 8), "frames": (8, 32)},
     "music": {"duration": (5, 480)},
 }
@@ -86,12 +92,25 @@ def load_image():
     import torch
     from diffusers import AutoPipelineForText2Image
 
-    log(f"loading image model {IMAGE_MODEL} (this pulls ~2.5 GB the first time)")
-    pipe = AutoPipelineForText2Image.from_pretrained(
-        IMAGE_MODEL,
-        torch_dtype=torch.float32,
-        safety_checker=None,
-    )
+    log(f"loading image model {IMAGE_MODEL} (this pulls several GB the first time)")
+    try:
+        # SD1.x pipelines take the safety checker off; SDXL ones have no such
+        # argument and reject it, so the difference is tried and absorbed here.
+        pipe = AutoPipelineForText2Image.from_pretrained(
+            IMAGE_MODEL,
+            torch_dtype=torch.float32,
+            safety_checker=None,
+        )
+    except TypeError:
+        pipe = AutoPipelineForText2Image.from_pretrained(IMAGE_MODEL, torch_dtype=torch.float32)
+
+    # 1024 px at float32 is ~14 GB on this box; slicing keeps the peaks down so
+    # the model can share the machine with whatever Ollama holds.
+    for flatten in ("enable_attention_slicing", "enable_vae_slicing", "enable_vae_tiling"):
+        try:
+            getattr(pipe, flatten)()
+        except Exception:  # noqa: BLE001 — a pipeline without that knob still runs
+            pass
     pipe.set_progress_bar_config(disable=True)
     log("image model ready")
     return pipe
@@ -202,8 +221,8 @@ def run_image(job):
     import torch
 
     pipe = pipe_for("image")
-    steps = int(job["params"].get("steps") or 2)
-    size = int(job["params"].get("size") or 512)
+    steps = int(job["params"].get("steps") or IMAGE_STEPS)
+    size = int(job["params"].get("size") or 768)
     seed = int(job["params"].get("seed") if job["params"].get("seed") is not None else random.randrange(1, 2**31))
     job["seed"] = seed
 
@@ -211,7 +230,7 @@ def run_image(job):
     result = pipe(
         prompt=job["prompt"],
         num_inference_steps=steps,
-        guidance_scale=0.0,  # turbo models are distilled for unconditional guidance
+        guidance_scale=IMAGE_GUIDANCE,
         width=size,
         height=size,
         generator=generator,
@@ -451,10 +470,10 @@ def sanitise(body):
         return {"kind": kind, "prompt": prompt, "params": params}
 
     size_low, size_high = limits["size"]
-    params["size"] = bounded("size", 512, size_low, size_high)
+    params["size"] = bounded("size", 768 if kind == "image" else 512, size_low, size_high)
 
     step_low, step_high = limits["steps"]
-    params["steps"] = bounded("steps", 2 if kind == "image" else 4, step_low, step_high)
+    params["steps"] = bounded("steps", IMAGE_STEPS if kind == "image" else 4, step_low, step_high)
 
     if kind == "video":
         frame_low, frame_high = limits["frames"]

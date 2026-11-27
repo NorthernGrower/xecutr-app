@@ -215,7 +215,7 @@ docker rm xecutr-media >/dev/null 2>&1 || true
 docker run -d --name xecutr-media --restart unless-stopped --network host \
   -v xecutr-media-data:/data \
   -e PORT=8090 \
-  -e MEDIA_IMAGE_MODEL="${MEDIA_IMAGE_MODEL:-stabilityai/sd-turbo}" \
+  -e MEDIA_IMAGE_MODEL="${MEDIA_IMAGE_MODEL:-stabilityai/sdxl-turbo}" \
   -e MEDIA_VIDEO_MODEL="${MEDIA_VIDEO_MODEL:-animatediff}" \
   -e MEDIA_MUSIC_MODEL="${MEDIA_MUSIC_MODEL:-facebook/musicgen-small}" \
   xecutr-media >/dev/null

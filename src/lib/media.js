@@ -13,7 +13,7 @@ const requestSchema = z.object({
   kind: z.enum(["image", "video", "music"]),
   prompt: z.string().trim().min(1).max(900),
   steps: z.number().int().min(1).max(8).optional(),
-  size: z.number().int().min(256).max(768).optional(),
+  size: z.number().int().min(256).max(1024).optional(),
   frames: z.number().int().min(8).max(32).optional(),
   seconds: z.number().int().min(5).max(480).optional(),
   seed: z.number().int().min(0).max(2147483647).optional(),

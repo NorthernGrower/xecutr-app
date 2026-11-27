@@ -45,7 +45,7 @@ const CLIP_SIZE = 320;
 const MAX_PROMPT = 1200;
 
 /** Its own sizes, by the resolution the studio asked for; everything is square. */
-const IMAGE_SIZES = { '1k': 512, '2k': 640, '4k': 768 };
+const IMAGE_SIZES = { '1k': 768, '2k': 1024, '4k': 1024 };
 
 /** The media service's statuses, in the words the studio's poll understands. */
 const STATE = { queued: 'queued', running: 'running', done: 'completed', error: 'failed' };
