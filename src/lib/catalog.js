@@ -51,6 +51,21 @@ export function mergeCatalog(catalog) {
     .filter((provider) => provider.models.length > 0);
 }
 
+/**
+ * What the gateway says decides a route, so /admin can show the harness's own
+ * rule rather than a copy of it that drifts. A gateway too old to report it
+ * leaves every field at its default rather than breaking the page.
+ */
+export function mergeRouting(catalog) {
+  const routing = catalog?.routing || {};
+  return {
+    heavy: Array.isArray(routing.heavy) ? routing.heavy : [],
+    longTurn: Number(routing.longTurn) || 0,
+    manyFiles: Number(routing.manyFiles) || 0,
+    paidJobs: routing.paidJobs !== false,
+  };
+}
+
 export const modelLabel = (provider, id) =>
   provider?.models.find((m) => m.id === id)?.label ||
   id ||

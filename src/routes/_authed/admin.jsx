@@ -8,8 +8,9 @@ import { adminTrialUsage } from "@/lib/admin";
 import { BUILD } from "@/lib/build";
 import { CONTEXT_TOKENS } from "@/lib/context";
 import { PUBLISH } from "@/lib/publish";
+import { mergeRouting } from "@/lib/catalog";
 import { SITE_KEYS, SITE_KEY_NOTES } from "@/lib/server-keys";
-import { xecutrHealth } from "@/lib/chat";
+import { xecutrCatalog, xecutrHealth } from "@/lib/chat";
 
 export const Route = createFileRoute("/_authed/admin")({
   ssr: false,
@@ -39,10 +40,15 @@ function AdminPage() {
   const [health, setHealth] = useState(null);
   const [usage, setUsage] = useState(null);
   const [usageError, setUsageError] = useState(null);
+  // What the gateway says decides a route — null until it has answered.
+  const [routing, setRouting] = useState(null);
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
     xecutrHealth().then(setHealth).catch(() => setHealth({ ok: false }));
+    xecutrCatalog({})
+      .then((catalog) => setRouting(mergeRouting(catalog)))
+      .catch(() => setRouting(null));
     adminTrialUsage()
       .then(setUsage)
       .catch((err) => setUsageError(err?.message || "Could not load usage."));
@@ -210,6 +216,29 @@ function AdminPage() {
               and a digest of the older ones. Set <span className="font-mono">XECUTR_CONTEXT_TOKENS</span>{" "}
               to change it without a deploy.
             </p>
+
+            {routing && routing.heavy.length > 0 && (
+              <div className="mt-3 space-y-1.5 border-t border-white/10 pt-3 font-body text-[12.5px] leading-relaxed text-[#eef3f8]">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#b0c4de]">
+                  routing · the class of the turn decides
+                </p>
+                <p>
+                  <span className="text-[#b0c4de]">any turn</span> — fastest free provider, then the
+                  next fastest, then this server's 3B, then its 9B
+                </p>
+                <p>
+                  <span className="text-[#b0c4de]">heavy</span> — the strongest model, then the next
+                  strongest, then this server's 9B, then its 3B
+                  {routing.paidJobs ? ", and a paid key may be spent" : " — a paid key never (GATEWAY_PAID_JOBS=off)"}
+                </p>
+                <p className="text-muted-foreground">
+                  heavy is any of: {routing.heavy.join(", ")}; a prompt over{" "}
+                  {routing.longTurn.toLocaleString()} characters; or more than {routing.manyFiles}{" "}
+                  project files. A pinned model wins over all of it, and a pasted image still forces a
+                  vision model.
+                </p>
+              </div>
+            )}
           </Card>
 
           <Card icon={Users} title="anonymous trial usage (per address per day)">

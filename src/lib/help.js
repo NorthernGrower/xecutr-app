@@ -47,6 +47,7 @@ export const HELP = [
     steps: [
       "Auto answers from the fastest reachable hosted provider, walks down by speed, and uses this server last.",
       "A heavy turn goes the other way: “refactor”, “audit”, “debug”, a long context, or more than eight project files sends it to the strongest model the deployment can reach, then to this server's bigger model. The routing strip says which of those it was.",
+      "The two ladders, in order — any turn: fastest free provider, next fastest, this server's 3B, its 9B. Heavy: strongest model, next strongest, its 9B, its 3B. /admin shows the same rule, read from the gateway itself.",
       "A paid key on this server is only spent on heavy turns — a quick question never uses it; GATEWAY_PAID_JOBS=off keeps even those free.",
       "A refusal or an error from a hosted model falls through the chain and lands on the local model.",
       "A provider that answers 429 or “no credit” cools down for ten minutes and moves to the bottom.",

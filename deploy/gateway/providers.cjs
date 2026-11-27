@@ -393,6 +393,26 @@ const LONG_TURN = 12000;
 const MANY_FILES = 8;
 
 /**
+ * The same signals in words, so /admin can show the rule the harness is running
+ * rather than a copy of it kept in the app. Keep in step with HEAVY_TASK above.
+ */
+const HEAVY_SIGNALS = [
+  'architect',
+  'design',
+  'refactor',
+  'review',
+  'audit',
+  'security',
+  'optimise / optimize',
+  'migrate',
+  'multi-file',
+  'whole project',
+  'end to end',
+  'debug',
+  'explain why / how',
+];
+
+/**
  * What kind of turn this is, and why — the class decides the route.
  *
  *   heavy     the strongest model the deployment can reach answers first,
@@ -527,7 +547,18 @@ async function catalog(clientKeys) {
     return scoreModel(b.models[0]?.id || '') - scoreModel(a.models[0]?.id || '');
   });
 
-  return { providers, readyCount: providers.length };
+  return {
+    providers,
+    readyCount: providers.length,
+    // The rule this gateway runs, so a page can show what is actually deciding
+    // the route instead of describing it from memory.
+    routing: {
+      heavy: HEAVY_SIGNALS,
+      longTurn: LONG_TURN,
+      manyFiles: MANY_FILES,
+      paidJobs: process.env.GATEWAY_PAID_JOBS !== 'off',
+    },
+  };
 }
 
 /* --------------------------------------------------------------- routing */
