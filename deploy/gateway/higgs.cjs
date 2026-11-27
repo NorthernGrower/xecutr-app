@@ -120,7 +120,18 @@ module.exports = function createHiggs(options) {
 
   const publicUrl = (file) => (file ? `${publicBase}/media/${encodeURIComponent(file)}` : '');
 
+  /**
+   * The studio runs on this machine and calls the gateway on loopback, so it is
+   * let through without a key: there is nothing to buy here, and asking the
+   * person for a key to reach their own server is a needless wall.
+   *
+   * A request through the public host is a different thing — Caddy adds
+   * X-Forwarded-For to it — and that one has to present HIGGS_ADAPTER_KEY, or
+   * anyone on the internet could spend this box's CPU.
+   */
   const authorised = (req) => {
+    const relayed = req.headers['x-forwarded-for'] || req.headers['x-real-ip'];
+    if (!relayed) return true;
     if (!key) return false;
     const header = String(req.headers.authorization || '').trim();
     const match = /^Key\s+(.+)$/i.exec(header);
@@ -129,12 +140,13 @@ module.exports = function createHiggs(options) {
 
   const health = (res) =>
     send(res, 200, {
-      ok: Boolean(key),
+      ok: true,
+      key: Boolean(key),
       media,
       base: publicBase,
       detail: key
-        ? 'the studio sends Authorization: Key <the configured key>'
-        : 'HIGGS_ADAPTER_KEY is not set, so the studio cannot generate',
+        ? 'this machine may call without a key; anything through the public host needs one'
+        : 'no key set: only this machine may call the adapter',
     });
 
   /** POST /api/higgs/<model> — queue one still or one clip, return its id. */
@@ -210,7 +222,7 @@ module.exports = function createHiggs(options) {
           401,
           key
             ? 'A platform key is required (Authorization: Key id:secret).'
-            : 'This server has no studio key yet: set HIGGS_ADAPTER_KEY on the gateway.',
+            : 'Only this machine may generate: no HIGGS_ADAPTER_KEY is set for public calls.',
         );
       }
 

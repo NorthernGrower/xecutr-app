@@ -16,6 +16,14 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
+# The studio will not generate until a "platform key" is saved, and opens its key
+# dialog on load. Here there is nothing to buy: generation goes to this server's
+# own models through the gateway's adapter, which lets this machine through
+# without a key. run.sh drops the patch in beside this Dockerfile's build context
+# and the build stops if upstream has moved the code it rewrites.
+COPY patch-credentials.mjs ./
+RUN node patch-credentials.mjs
+
 # Served at xecutr.cloud/higgs: Next needs that prefix at build time so its
 # assets, RSC payloads and links all carry it. The upstream config is empty, so
 # replacing it here loses nothing.
