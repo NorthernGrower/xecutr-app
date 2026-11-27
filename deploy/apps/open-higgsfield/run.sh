@@ -39,7 +39,10 @@ fail() { printf '\n!! %s\n' "$*" >&2; exit 1; }
 cp "${HERE}/patch-credentials.mjs" "${APP_DIR}/patch-credentials.mjs"
 
 log "Building ${IMAGE} from ${APP_DIR}"
-docker build -t "$IMAGE" "$APP_DIR" || fail "The studio image would not build — paste the lines above."
+# The Dockerfile lives with this script, not in the clone, so it is named; the
+# context is the clone, because everything the image copies comes from there.
+docker build -f "${HERE}/Dockerfile" -t "$IMAGE" "$APP_DIR" \
+  || fail "The studio image would not build — paste the lines above."
 
 log "Restarting the studio on port ${PORT}, generating through ${ADAPTER}"
 docker rm -f open-higgsfield >/dev/null 2>&1 || true
