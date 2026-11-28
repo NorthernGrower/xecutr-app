@@ -3,10 +3,14 @@ import { secrets } from "base44:runtime";
 /**
  * Server-side client for the Xecutr gateway, which runs on the same server that
  * hosts the app (deploy/gateway/). Calls are server-to-server, so browser CORS
- * never applies and provider keys stay on the deployment. The domain is served
- * over HTTPS with real certificates, so provider keys ARE forwardable. Point it
- * somewhere else with the XECUTR_API_URL secret, and set XECUTR_API_TOKEN when
- * the deployment has FORGE_OS_API_TOKEN.
+ * never applies and provider keys stay on the deployment.
+ *
+ * The gateway binds to loopback and answers this machine without a credential,
+ * so every call here goes there first (see gateway() below): a turn never
+ * crosses the internet, and the public port is not in the path at all. A
+ * deployment hosted elsewhere — the Base44 copy — cannot reach 127.0.0.1, and
+ * there alone the call uses the public address with XECUTR_API_TOKEN.
+ * XECUTR_API_URL points both somewhere else.
  */
 const DEFAULT_BASE = "https://xecutr.cloud";
 
@@ -54,15 +58,15 @@ export const redact = (text = "") =>
     .replace(/\b[A-Za-z0-9_-]{48,}\b/g, "[redacted]");
 
 /**
- * A refusal that never reached the gateway means the address itself is blocked
- * from the deployment host (plain http on port 8080 is not allowed), so say so
- * instead of leaving a bare status code.
+ * A refusal means the gateway did not take the call: it answers this machine on
+ * loopback, and a call over the public address has to carry the deployment's
+ * token. Say which, instead of leaving a bare status code.
  */
 const refusal = (status, detail = "") => {
   const snippet = redact(detail).trim().slice(0, 140);
   const hint =
     status === 401 || status === 403
-      ? " The request was refused before it reached the gateway — it has to be served over HTTPS on port 443 to be reachable from this app."
+      ? " The gateway refused the call: it answers this server on loopback, and a call over the public address needs the deployment's XECUTR_API_TOKEN."
       : "";
   return `the gateway answered ${status}${snippet ? ` — ${snippet}` : ""}.${hint}`;
 };
@@ -71,9 +75,8 @@ const refusal = (status, detail = "") => {
 export async function fetchProviders(keys) {
   try {
     const scoped = keys && Object.keys(keys).length > 0;
-    const res = await fetch(`${apiBase()}/api/providers`, {
+    const res = await gateway("/api/providers", {
       method: scoped ? "POST" : "GET",
-      headers: headers(),
       ...(scoped ? { body: JSON.stringify({ keys }) } : {}),
     });
     if (!res.ok) {
@@ -93,9 +96,9 @@ export async function fetchProviders(keys) {
 
 /** One streaming turn: returns the gateway's SSE response untouched. */
 export async function postChat(body) {
-  const res = await fetch(`${apiBase()}/api/chat`, {
+  const res = await gateway("/api/chat", {
     method: "POST",
-    headers: { ...headers(), Accept: "text/event-stream" },
+    headers: { Accept: "text/event-stream" },
     body: JSON.stringify(body),
   });
   if (res.ok) {
@@ -115,11 +118,7 @@ export async function postChat(body) {
 /** POST /api/chat/abort — stop a turn the browser is no longer waiting for. */
 export async function postAbort(turnId) {
   try {
-    await fetch(`${apiBase()}/api/chat/abort`, {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify({ turnId }),
-    });
+    await gateway("/api/chat/abort", { method: "POST", body: JSON.stringify({ turnId }) });
   } catch {
     /* a closed reader stops the turn on the gateway side anyway */
   }
@@ -127,13 +126,12 @@ export async function postAbort(turnId) {
 
 /** POST /api/uploads — raw bytes, referenced by id in later chat turns. */
 export async function postUpload(bytes, name) {
-  const res = await fetch(`${apiBase()}/api/uploads`, {
+  const res = await gateway("/api/uploads", {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
       "x-upload-id": crypto.randomUUID(),
       "x-upload-name": encodeURIComponent(name),
-      ...authHeaders(),
     },
     body: bytes,
   });
@@ -147,7 +145,7 @@ export async function postUpload(bytes, name) {
 /** GET /api/health — liveness probe. */
 export async function fetchHealth() {
   try {
-    const res = await fetch(`${apiBase()}/api/health`, { headers: headers() });
+    const res = await gateway("/api/health");
     if (!res.ok) return { ok: false, error: refusal(res.status) };
     const body = await res.json();
     return { ok: Boolean(body?.ok), name: body?.name || "xecutr", time: body?.time || null };
@@ -164,7 +162,7 @@ export async function fetchHealth() {
  */
 export async function fetchChannels() {
   try {
-    const res = await fetch(`${apiBase()}/api/telegram`, { headers: headers() });
+    const res = await gateway("/api/telegram");
     if (!res.ok) return { configured: false, bot: "", link: "", error: refusal(res.status) };
     const body = await res.json().catch(() => null);
     return {
@@ -180,18 +178,29 @@ export async function fetchChannels() {
 }
 
 /**
- * The gateway's loopback address when the app's API base is the public domain:
- * the project endpoints accept calls only from this machine.
+ * The gateway's loopback address when the app's API base is the public domain.
+ * The gateway binds to 127.0.0.1 (deploy/gateway/server.cjs) and the copy of the
+ * app on that machine reaches it there, so a turn never crosses the internet and
+ * never has to prove who it is.
  */
 const internalBase = () => {
   const base = apiBase();
   return /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(base) ? base : "http://127.0.0.1:8080";
 };
 
-/** A private call, tried on loopback first and on the public base as a fallback. */
-const callInternal = async (pathname, init = {}) => {
+/**
+ * One call to the gateway, on loopback first.
+ *
+ * The copy of the app that runs on the server itself always answers on loopback.
+ * A deployment that hosts this app elsewhere — the Base44 copy — cannot reach
+ * 127.0.0.1, and only there does the call go over the public address, where it
+ * presents the deployment's XECUTR_API_TOKEN. The fallback is only taken when the
+ * loopback attempt failed outright, so a request is never sent twice.
+ */
+const gateway = async (pathname, init = {}) => {
   const loopback = internalBase();
-  const send = (url) => fetch(`${url}${pathname}`, { ...init, headers: headers() });
+  const send = (base) =>
+    fetch(`${base}${pathname}`, { ...init, headers: { ...headers(), ...(init.headers || {}) } });
 
   try {
     return await send(loopback);
@@ -206,7 +215,7 @@ const callInternal = async (pathname, init = {}) => {
  * writes it to its own disk and serves it on the project's subdomain.
  */
 export async function postProjectFiles(body) {
-  const res = await callInternal("/api/project-files", {
+  const res = await gateway("/api/project-files", {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -222,10 +231,9 @@ export async function postProjectFiles(body) {
 /** GET /api/project-work — what the model has left in the project's workspace. */
 export async function fetchProjectWork(projectId) {
   try {
-    const res = await callInternal(
-      `/api/project-work?projectId=${encodeURIComponent(projectId)}`,
-      { method: "GET" },
-    );
+    const res = await gateway(`/api/project-work?projectId=${encodeURIComponent(projectId)}`, {
+      method: "GET",
+    });
     const payload = await res.json().catch(() => null);
     return {
       ok: Boolean(payload?.ok),
@@ -240,7 +248,7 @@ export async function fetchProjectWork(projectId) {
 /** GET /api/media/health — which generation models the server has loaded. */
 export async function fetchMediaHealth() {
   try {
-    const res = await fetch(`${apiBase()}/api/media/health`, { headers: headers() });
+    const res = await gateway("/api/media/health");
     if (!res.ok) {
       return { ok: false, error: "The media service is not running on this server." };
     }
@@ -252,9 +260,8 @@ export async function fetchMediaHealth() {
 
 /** POST /api/media/jobs — queue one image or clip; the job is polled by id. */
 export async function postMediaJob(body) {
-  const res = await fetch(`${apiBase()}/api/media/jobs`, {
+  const res = await gateway("/api/media/jobs", {
     method: "POST",
-    headers: headers(),
     body: JSON.stringify(body),
   });
   const payload = await res.json().catch(() => null);
@@ -273,9 +280,7 @@ export async function postMediaJob(body) {
  * address, which is all a <video> needs.
  */
 export async function fetchMediaJob(id) {
-  const res = await fetch(`${apiBase()}/api/media/jobs/${encodeURIComponent(id)}`, {
-    headers: headers(),
-  });
+  const res = await gateway(`/api/media/jobs/${encodeURIComponent(id)}`);
   const payload = await res.json().catch(() => null);
   if (!res.ok || !payload) {
     throw Object.assign(new Error(`The media service answered ${res.status}.`), { status: 502 });
@@ -283,9 +288,11 @@ export async function fetchMediaJob(id) {
   if (payload.status !== "done" || !payload.file || payload.dataUrl) return payload;
 
   const file = encodeURIComponent(payload.file);
+  // The browser loads this address; the bytes are pulled on the server, where
+  // the gateway is on loopback.
   const url = `${apiBase()}/media/${file}`;
   try {
-    const bytes = await fetch(url, { headers: authHeaders() });
+    const bytes = await gateway(`/media/${file}`);
     if (!bytes.ok) return payload;
     const type = bytes.headers.get("content-type") || "application/octet-stream";
     const data = new Uint8Array(await bytes.arrayBuffer());

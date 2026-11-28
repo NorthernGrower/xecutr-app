@@ -214,9 +214,16 @@ fi
 GATEWAY_ENV_FILE="${GATEWAY_ENV_FILE:-/root/.xecutr-providers.env}"
 # The OpenHiggsfield studio's key (deploy/gateway/higgs.cjs), root-only too.
 HIGGS_ENV_FILE="${HIGGS_ENV_FILE:-/root/.xecutr-higgs.env}"
+# The token a call from the internet must present (deploy/gateway/server.cjs), and
+# where the gateway binds. Both belong to the gateway alone, so the token is kept
+# out of the media container's environment.
+GATEWAY_TOKEN_ENV="${GATEWAY_TOKEN_ENV:-/root/.xecutr-gateway.env}"
+GATEWAY_HOST="${GATEWAY_HOST:-127.0.0.1}"
 env_args=()
 [ -f "${GATEWAY_ENV_FILE}" ] && env_args+=(--env-file "${GATEWAY_ENV_FILE}")
-[ -f "${HIGGS_ENV_FILE}" ] && env_args+=(--env-file "${HIGGS_ENV_FILE}")
+gateway_env_args=("${env_args[@]}")
+[ -f "${HIGGS_ENV_FILE}" ] && gateway_env_args+=(--env-file "${HIGGS_ENV_FILE}")
+[ -f "${GATEWAY_TOKEN_ENV}" ] && gateway_env_args+=(--env-file "${GATEWAY_TOKEN_ENV}")
 
 log "Building the media service (image + clip generation, CPU)"
 docker build -f deploy/media/Dockerfile -t xecutr-media . > /root/xecutr-media-build.log 2>&1 \
@@ -239,11 +246,12 @@ log "Restarting the gateway with the front-end behind it"
 docker stop xecutr >/dev/null 2>&1 || true
 docker rm xecutr >/dev/null 2>&1 || true
 docker run -d --name xecutr --restart unless-stopped --network host \
-  "${env_args[@]}" \
+  "${gateway_env_args[@]}" \
   -v "${PROJECTS_HOST_DIR:-/srv/xecutr/projects}:/projects" \
   -e PROJECTS_DIR=/projects \
   -e APP_DOMAIN="${APP_DOMAIN:-xecutr.cloud}" \
   -e PORT=8080 \
+  -e GATEWAY_HOST="$GATEWAY_HOST" \
   -e FRONTEND_URL="$FRONTEND_URL" \
   -e FRONTEND_ORIGIN="http://127.0.0.1:$FRONT_PORT" \
   -e OLLAMA_BASE_URL=http://127.0.0.1:11434/v1 \

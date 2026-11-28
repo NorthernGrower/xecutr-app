@@ -76,6 +76,8 @@ module.exports = function createHiggs(options) {
   const publicBase = String(options.publicBase || '').replace(/\/+$/, '');
   const readBody = options.readBody;
   const unload = options.unload || (() => Promise.resolve());
+  /** Whether a request came from this machine, decided by its socket, not a header. */
+  const internal = typeof options.internal === 'function' ? options.internal : () => false;
 
   const send = (res, status, payload) => {
     const body = JSON.stringify(payload);
@@ -143,13 +145,14 @@ module.exports = function createHiggs(options) {
    * let through without a key: there is nothing to buy here, and asking the
    * person for a key to reach their own server is a needless wall.
    *
-   * A request through the public host is a different thing — Caddy adds
-   * X-Forwarded-For to it — and that one has to present HIGGS_ADAPTER_KEY, or
-   * anyone on the internet could spend this box's CPU.
+   * A request through the public host is a different thing — it arrives through
+   * the proxy, so it is not internal — and that one has to present
+   * HIGGS_ADAPTER_KEY, or anyone on the internet could spend this box's CPU.
+   * That is decided by the socket and by whether the proxy relayed it, never by
+   * a header the caller chose.
    */
   const authorised = (req) => {
-    const relayed = req.headers['x-forwarded-for'] || req.headers['x-real-ip'];
-    if (!relayed) return true;
+    if (internal(req)) return true;
     if (!key) return false;
     const header = String(req.headers.authorization || '').trim();
     const match = /^Key\s+(.+)$/i.exec(header);
@@ -172,7 +175,8 @@ module.exports = function createHiggs(options) {
     let body;
     try {
       body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-    } catch {
+    } catch (err) {
+      if (err?.tooLarge) return refuse(res, 413, 'That request body is too large.');
       return refuse(res, 400, 'the request body is not JSON');
     }
 

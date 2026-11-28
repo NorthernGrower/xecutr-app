@@ -25,33 +25,57 @@ const digest = async (value) => {
 };
 
 /**
- * Counts one signed-out turn against the caller's daily allowance.
- * Returns false once the allowance is spent.
+ * Counted in this process, for the copy of the app that cannot write the count
+ * down. The self-hosted deployment arrives without the platform's per-request
+ * service credential, so the row cannot be written there — and falling open is
+ * how a signed-out visitor used to get an unlimited supply of this machine's
+ * CPU. A counter in the process is a ceiling that lasts until the next restart,
+ * which is the honest trade.
  */
-export const spendTrialTurn = async (context) => {
-  let admin;
+const LOCAL = new Map();
+
+const localSpend = async (day, limit) => {
+  const key = `${day}:${await digest(clientAddress() || "unknown")}`;
+  const seen = LOCAL.get(key) || 0;
+  if (seen >= limit) return false;
+  LOCAL.set(key, seen + 1);
+  return true;
+};
+
+/** Counts one use against the caller's daily allowance for `day`. */
+const count = async (context, day, limit) => {
+  let admin = null;
   try {
     admin = context.getBase44().asServiceRole;
   } catch {
-    // The platform adds its per-request service credential at its edge. A copy
-    // served from the app's own host arrives without one, so the allowance
-    // cannot be counted there — the turn is allowed rather than blocking.
-    return true;
+    admin = null;
   }
-  const day = dayKey();
+  if (!admin) return localSpend(day, limit);
+
   const ip_hash = await digest(`${clientAddress() || "unknown"}:${day}`);
 
-  const rows = await admin.entities.TrialQuota.filter({ day, ip_hash }, "-created_date", 1);
-  const row = rows?.[0];
+  try {
+    const rows = await admin.entities.TrialQuota.filter({ day, ip_hash }, "-created_date", 1);
+    const row = rows?.[0];
 
-  if (!row) {
-    await admin.entities.TrialQuota.create({ day, ip_hash, count: 1 });
+    if (!row) {
+      await admin.entities.TrialQuota.create({ day, ip_hash, count: 1 });
+      return true;
+    }
+    if ((row.count || 0) >= limit) return false;
+    await admin.entities.TrialQuota.update(row.id, { count: (row.count || 0) + 1 });
     return true;
+  } catch {
+    // The platform refused the write too: this process keeps the ceiling instead.
+    return localSpend(day, limit);
   }
-  if ((row.count || 0) >= LIMIT) return false;
-  await admin.entities.TrialQuota.update(row.id, { count: (row.count || 0) + 1 });
-  return true;
 };
+
+/**
+ * Counts one signed-out turn against the caller's daily allowance.
+ * Returns false once the allowance is spent.
+ */
+export const spendTrialTurn = (context) => count(context, dayKey(), LIMIT);
 
 export const TRIAL_LIMIT = LIMIT;
 
@@ -59,30 +83,10 @@ export const TRIAL_LIMIT = LIMIT;
 const MEDIA_LIMIT = 3;
 
 /**
- * Counts one signed-out media generation against the caller's daily allowance.
- * Media rows are told apart from chat rows by a `#media` suffix on the day, so
- * the two allowances never eat into each other (and the schema stays as it is).
+ * Counts one signed-out media generation. Media rows are told apart from chat
+ * rows by a `#media` suffix on the day, so the two allowances never eat into
+ * each other (and the schema stays as it is).
  */
-export const spendTrialMedia = async (context) => {
-  let admin;
-  try {
-    admin = context.getBase44().asServiceRole;
-  } catch {
-    return true;
-  }
-  const day = `${dayKey()}#media`;
-  const ip_hash = await digest(`${clientAddress() || "unknown"}:${day}`);
-
-  const rows = await admin.entities.TrialQuota.filter({ day, ip_hash }, "-created_date", 1);
-  const row = rows?.[0];
-
-  if (!row) {
-    await admin.entities.TrialQuota.create({ day, ip_hash, count: 1 });
-    return true;
-  }
-  if ((row.count || 0) >= MEDIA_LIMIT) return false;
-  await admin.entities.TrialQuota.update(row.id, { count: (row.count || 0) + 1 });
-  return true;
-};
+export const spendTrialMedia = (context) => count(context, `${dayKey()}#media`, MEDIA_LIMIT);
 
 export const TRIAL_MEDIA_LIMIT = MEDIA_LIMIT;

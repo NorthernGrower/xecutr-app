@@ -630,6 +630,12 @@ class Handler(BaseHTTPRequestHandler):
 
         job.update({"id": uuid.uuid4().hex[:12], "status": "queued", "progress": 0.0})
         with JOBS_LOCK:
+            # Jobs are kept so they can be polled; the map is bounded so a
+            # long-lived service does not grow with every generation ever made.
+            if len(JOBS) > 400:
+                finished = [key for key, value in JOBS.items() if value["status"] in ("done", "error")]
+                for key in finished[:200]:
+                    JOBS.pop(key, None)
             JOBS[job["id"]] = job
         QUEUE.put(job)
         log(f"{job['kind']} job {job['id']} queued ({job['prompt'][:60]!r})")

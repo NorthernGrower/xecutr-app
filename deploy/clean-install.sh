@@ -87,4 +87,4 @@ curl -fsS -o /dev/null -w '    app on port 8082:  HTTP %{http_code}\n' http://12
 curl -fsS -o /dev/null -w '    public port 8080:  HTTP %{http_code}\n' http://127.0.0.1:8080/ \
   || fail "The proxy is not answering on 8080. Paste: journalctl -u xecutr-proxy -n 30 --no-pager"
 
-printf '\n==> Done. Open http://<your-server-ip>:8080 in your browser.\n'
+printf '\n==> Done. Open https://xecutr.cloud (Caddy on this machine proxies to 8080).\n'

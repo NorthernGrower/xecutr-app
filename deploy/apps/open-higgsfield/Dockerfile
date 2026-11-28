@@ -37,4 +37,7 @@ RUN printf '%s\n' \
 RUN pnpm build
 
 EXPOSE 3000
-CMD ["npx", "next", "start", "-H", "0.0.0.0", "-p", "3000"]
+# Loopback only: the gateway proxies to it from this machine, so the studio has
+# no reason to answer on the host's public address — where anything that found
+# port 3000 would reach it without going through Caddy, /higgs or the adapter.
+CMD ["npx", "next", "start", "-H", "127.0.0.1", "-p", "3000"]

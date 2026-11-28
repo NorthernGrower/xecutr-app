@@ -12,15 +12,26 @@
  */
 
 const RESTART = [
-  "docker rm -f xecutr >/dev/null 2>&1",
-  "docker run -d --name xecutr --restart unless-stopped --network host --env-file /root/.xecutr-providers.env",
+  "touch /root/.xecutr-providers.env /root/.xecutr-gateway.env /root/.xecutr-higgs.env",
+  "&& chmod 600 /root/.xecutr-providers.env /root/.xecutr-gateway.env /root/.xecutr-higgs.env",
+  "&& docker rm -f xecutr >/dev/null 2>&1",
+  "&& docker run -d --name xecutr --restart unless-stopped --network host",
+  "--env-file /root/.xecutr-providers.env",
+  "--env-file /root/.xecutr-gateway.env",
+  "--env-file /root/.xecutr-higgs.env",
+  "-v /srv/xecutr/projects:/projects",
+  "-e PROJECTS_DIR=/projects",
+  "-e APP_DOMAIN=xecutr.cloud",
   "-e PORT=8080",
+  "-e GATEWAY_HOST=127.0.0.1",
   "-e FRONTEND_URL=https://xecutr.cloud",
   "-e FRONTEND_ORIGIN=http://127.0.0.1:8082",
   "-e OLLAMA_BASE_URL=http://127.0.0.1:11434/v1",
   "-e OLLAMA_MODEL=huihui_ai/qwen2.5-coder-abliterate:3b-instruct-q4_K_M",
+  "-e OLLAMA_ROUTE_MODEL=huihui_ai/qwen3.5-abliterated:9b-OmniCoder",
   "-e OLLAMA_FALLBACK_MODEL=huihui_ai/qwen3.5-abliterated:9b-OmniCoder",
   "-e MEDIA_URL=http://127.0.0.1:8090",
+  "-e HIGGS_URL=http://127.0.0.1:3000",
   "xecutr >/dev/null",
 ].join(" ");
 

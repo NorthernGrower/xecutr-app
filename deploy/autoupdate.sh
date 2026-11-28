@@ -127,9 +127,14 @@ if printf '%s\n' "${changed}" | grep -q '^deploy/gateway/'; then
     GATEWAY_ENV_FILE="${GATEWAY_ENV_FILE:-/root/.xecutr-providers.env}"
     # The OpenHiggsfield studio's key (deploy/gateway/higgs.cjs), root-only too.
     HIGGS_ENV_FILE="${HIGGS_ENV_FILE:-/root/.xecutr-higgs.env}"
+    # The token a call from the internet must present, and where the gateway
+    # binds. Kept out of the media container's environment.
+    GATEWAY_TOKEN_ENV="${GATEWAY_TOKEN_ENV:-/root/.xecutr-gateway.env}"
+    GATEWAY_HOST="${GATEWAY_HOST:-127.0.0.1}"
     env_args=()
     [ -f "${GATEWAY_ENV_FILE}" ] && env_args+=(--env-file "${GATEWAY_ENV_FILE}")
     [ -f "${HIGGS_ENV_FILE}" ] && env_args+=(--env-file "${HIGGS_ENV_FILE}")
+    [ -f "${GATEWAY_TOKEN_ENV}" ] && env_args+=(--env-file "${GATEWAY_TOKEN_ENV}")
     [ -n "$(docker images -q xecutr)" ] && docker run -d --name xecutr \
         --restart unless-stopped --network host \
         "${env_args[@]}" \
@@ -137,6 +142,7 @@ if printf '%s\n' "${changed}" | grep -q '^deploy/gateway/'; then
         -e PROJECTS_DIR=/projects \
         -e APP_DOMAIN="${APP_DOMAIN:-xecutr.cloud}" \
         -e PORT=8080 \
+        -e GATEWAY_HOST="$GATEWAY_HOST" \
         -e FRONTEND_URL="${FRONTEND_URL:-https://xecutr.cloud}" \
         -e FRONTEND_ORIGIN="http://127.0.0.1:8082" \
         -e OLLAMA_BASE_URL="${OLLAMA_BASE_URL:-http://127.0.0.1:11434/v1}" \

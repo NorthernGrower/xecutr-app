@@ -25,7 +25,11 @@
  * backend, all app traffic goes to the built front-end (vite preview).
  *
  * Environment:
- *   PORT             public port                    (default 8080)
+ *   PORT             port                            (default 8080)
+ *   GATEWAY_HOST     address to bind                 (default 127.0.0.1 — Caddy on
+ *                    this machine proxies to it, so the port itself is not public)
+ *   XECUTR_API_TOKEN what a call from the internet must present, as
+ *                    `Authorization: Bearer <token>` (see externalAllowed below)
  *   OLLAMA_BASE_URL  OpenAI-compatible base         (default http://127.0.0.1:11434/v1)
  *   OLLAMA_MODEL     local default model            (default the abliterated 3B coder)
  *   OLLAMA_FALLBACK_MODEL local abliterated model used when a turn is refused
@@ -41,6 +45,7 @@
 
 const http = require('node:http');
 const https = require('node:https');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const providers = require('./providers.cjs');
@@ -57,6 +62,22 @@ const UPLOAD_DIR = '/tmp/xecutr-uploads';
 const MEDIA = new URL(process.env.MEDIA_URL || 'http://127.0.0.1:8090');
 /** The OpenHiggsfield studio, served under /higgs on this domain. */
 const HIGGS = new URL(process.env.HIGGS_URL || 'http://127.0.0.1:3000');
+
+/**
+ * Where this listens. Loopback by default: Caddy runs on this machine and
+ * proxies to it, so nothing outside has any business reaching the port — and a
+ * port only this machine can open is the difference between a stranger draining
+ * the CPU (or writing into a project's files) and not. GATEWAY_HOST=0.0.0.0
+ * undoes that deliberately, for a deployment where the proxy is elsewhere.
+ */
+const HOST = process.env.GATEWAY_HOST || '127.0.0.1';
+
+/**
+ * What the app presents when its call really does cross the internet — the
+ * Base44-hosted copy does; the copy on this machine is answered on loopback and
+ * needs nothing. Absent, forwarded calls get a per-address allowance instead.
+ */
+const TOKEN = String(process.env.XECUTR_API_TOKEN || process.env.XECUTR_PROJECT_TOKEN || '').trim();
 
 /** Turns currently generating, by the id the app sent, so they can be paused. */
 const ACTIVE = new Map();
@@ -114,9 +135,11 @@ const telegramWebhook = async (pathname, req, res) => {
     return;
   }
 
-  const raw = await readBody(req);
+  const raw = await readBody(req, 1024 * 1024).catch(() => null);
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: true }));
+
+  if (!raw) return;
 
   try {
     telegram.handleUpdate(JSON.parse(raw.toString('utf8') || '{}'));
@@ -198,12 +221,155 @@ const sse = (res, event) => {
   res.write(`data: ${JSON.stringify(event)}\n\n`);
 };
 
-const readBody = (req) =>
+/* --------------------------------------------------------------------------
+ * Who may call this
+ *
+ * Everything here spends this machine's CPU or writes to its disk, so a request
+ * has to come from somewhere that is allowed to. There are exactly two kinds:
+ *
+ *   - this machine: Caddy, the app's own server, the studio, all on loopback;
+ *   - a caller with the token, which is the app's Base44-hosted copy.
+ *
+ * "This machine" is not a header a client can set. A request reaches the host on
+ * loopback *and* carries no forwarding header only when nothing in front of it
+ * added one; a request through Caddy always has X-Forwarded-For.
+ * ------------------------------------------------------------------------ */
+
+const LOOPBACK = /^(::1|::ffff:127\.\d+\.\d+\.\d+|127\.\d+\.\d+\.\d+)$/;
+
+const isLoopback = (req) => LOOPBACK.test(String(req.socket?.remoteAddress || ''));
+
+/** Came from this host, and was not relayed to it by the proxy in front. */
+const isInternal = (req) => isLoopback(req) && !(req.headers['x-forwarded-for'] || req.headers['x-real-ip']);
+
+const safeEqual = (a, b) => {
+  const left = Buffer.from(String(a || ''));
+  const right = Buffer.from(String(b || ''));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
+
+const bearerToken = (req) => {
+  const match = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || '').trim());
+  return match ? match[1].trim() : '';
+};
+
+/** The address a caller is counted against: the first hop the proxy recorded. */
+const addressOf = (req) =>
+  String(req.headers['x-forwarded-for'] || '')
+    .split(',')[0]
+    .trim() ||
+  String(req.headers['x-real-ip'] || '') ||
+  String(req.socket?.remoteAddress || '');
+
+const HITS = new Map();
+
+/** One allowance per key per window; true while the caller is inside it. */
+const rateLimit = (key, limit, windowMs) => {
+  const now = Date.now();
+  if (HITS.size > 4000) {
+    for (const [entry, value] of HITS) if (value.reset <= now) HITS.delete(entry);
+  }
+  const seen = HITS.get(key);
+  if (!seen || seen.reset <= now) {
+    HITS.set(key, { count: 1, reset: now + windowMs });
+    return true;
+  }
+  if (seen.count >= limit) return false;
+  seen.count += 1;
+  return true;
+};
+
+const refuse = (res, status, error) => {
+  const body = JSON.stringify({ ok: false, error });
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+};
+
+/**
+ * The endpoints this file itself answers that cost this machine something: a
+ * model turn, an upload written to disk, a generation queued on the CPU. These
+ * are the ones a stranger may not reach. Everything else under /api is the app's
+ * own (server routes, Base44's platform), is served by the front-end behind this
+ * and carries its own auth, so it is passed through untouched.
+ *
+ * Left open on purpose: /api/health (a probe), /api/higgs/* (it checks its own
+ * key in higgs.cjs), /api/telegram/<secret> and /api/voice/<secret> (the secret
+ * is in the path — Telegram cannot send a header), and /media/<file>, which a
+ * published page or the studio embeds.
+ */
+const gatewayOwned = (pathname) => {
+  if (pathname === '/api/chat' || pathname === '/api/chat/abort') return true;
+  if (pathname === '/api/providers' || pathname === '/api/uploads') return true;
+  if (pathname === '/api/telegram') return true;
+  if (pathname === '/api/project-files' || pathname === '/api/project-work') return true;
+  return pathname.startsWith('/api/media/');
+};
+
+/** Calls an address may make an hour when no token is configured, by weight. */
+const allowanceFor = (pathname) => {
+  if (pathname === '/api/chat' || pathname === '/api/chat/abort') return 120;
+  if (pathname.startsWith('/api/media/jobs')) return 20;
+  if (pathname.startsWith('/api/uploads')) return 60;
+  return 600;
+};
+
+/**
+ * Whether a forwarded request may go ahead. True when it may; when it may not,
+ * the answer has already been written.
+ */
+const externalAllowed = (req, res, pathname) => {
+  if (TOKEN) {
+    if (safeEqual(bearerToken(req), TOKEN)) return true;
+    refuse(res, 401, 'A gateway token is required for a call that comes from the internet.');
+    return false;
+  }
+  // No token configured: a plain allowance per address. It does not make the
+  // gateway private, it stops one caller from spending the CPU without limit.
+  const key = `${addressOf(req)} · ${pathname.split('/').slice(0, 3).join('/')}`;
+  if (rateLimit(key, allowanceFor(pathname), 60 * 60 * 1000)) return true;
+  refuse(res, 429, 'This server allows that many calls an hour from one address.');
+  return false;
+};
+
+/** Bytes a request body may carry before it is refused. */
+const MAX_BODY = Number(process.env.GATEWAY_MAX_BODY) || 32 * 1024 * 1024;
+/** A project's whole file set is the one thing legitimately larger. */
+const MAX_PROJECT_BODY = Number(process.env.GATEWAY_MAX_PROJECT_BODY) || 96 * 1024 * 1024;
+
+/**
+ * The request body, or a rejection once it passes `limit`. Without a ceiling one
+ * request can hold the container's whole memory, and every caller below reads the
+ * body before it decides anything.
+ */
+const readBody = (req, limit = MAX_BODY) =>
   new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    let size = 0;
+    let settled = false;
+
+    const fail = (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > limit) {
+        fail(Object.assign(new Error('That request body is too large.'), { tooLarge: true }));
+        // Drain the rest so the answer is not lost to a reset connection.
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks));
+    });
+    req.on('error', fail);
   });
 
 /** The build agent's system prompt: who it is, plus the project's context. */
@@ -453,10 +619,15 @@ const chatTurn = async (req, res) => {
   }
 
   // Referenced uploads that are small and textual ride along; binary ones don't.
+  // Both fields come from the request body and are used as a path, so both are
+  // reduced to one plain segment first — `name: "../../../etc/passwd"` would
+  // otherwise read any file this process can open into the model's prompt.
   const uploadNotes = [];
   for (const u of body.uploads || []) {
-    if (!u?.id) continue;
-    const file = path.join(UPLOAD_DIR, u.id, u.name || 'upload');
+    const uploadId = safeSegment(u?.id, '');
+    if (!uploadId) continue;
+    const uploadName = safeSegment(u?.name, 'upload');
+    const file = path.join(UPLOAD_DIR, uploadId, uploadName);
     try {
       const stat = fs.statSync(file);
       if (stat.size < 100000 && TEXTISH.test(file)) {
@@ -702,11 +873,36 @@ const providerCatalogue = async (req, res) => {
   res.end(JSON.stringify(catalogue));
 };
 
-/** One upload: raw bytes with x-upload-id / x-upload-name headers. */
+/** One path segment a header may become: no traversal, nothing exotic. */
+const safeSegment = (value, fallback) => {
+  const base = path.basename(String(value || ''));
+  const clean = base
+    .replace(/[^A-Za-z0-9._-]/g, '_')
+    .replace(/^[.-]+/, '')
+    .slice(0, 120);
+  return clean || fallback;
+};
+
+/** A single upload: raw bytes with x-upload-id / x-upload-name headers. */
 const upload = async (req, res) => {
-  const id = req.headers['x-upload-id'] || `up-${Date.now()}`;
-  const name = decodeURIComponent(req.headers['x-upload-name'] || 'upload');
-  const bytes = await readBody(req);
+  // Both headers are the caller's text, and both were being used as a path:
+  // `x-upload-name: ../../../x` wrote outside the upload directory.
+  const id = safeSegment(req.headers['x-upload-id'], `up-${Date.now()}`);
+  let name = 'upload';
+  try {
+    name = safeSegment(decodeURIComponent(String(req.headers['x-upload-name'] || '')), 'upload');
+  } catch {
+    name = 'upload';
+  }
+
+  let bytes;
+  try {
+    bytes = await readBody(req);
+  } catch (err) {
+    refuse(res, err?.tooLarge ? 413 : 400, err?.message || 'That upload could not be read.');
+    return;
+  }
+
   const dir = path.join(UPLOAD_DIR, id);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, name), bytes);
@@ -803,6 +999,9 @@ const higgs = createHiggs({
   publicBase: process.env.HIGGS_PUBLIC_BASE || `https://${APEX}`,
   readBody,
   unload: unloadModels,
+  // The studio calls from this machine; anything forwarded is not it, whatever
+  // header it carries.
+  internal: isInternal,
 });
 
 /**
@@ -850,10 +1049,8 @@ const projectHost = (host) => {
  * write endpoint: only this machine may ask.
  */
 const projectWork = async (req, res) => {
-  const forwarded = req.headers['x-forwarded-for'] || req.headers['x-real-ip'];
-  if (forwarded) {
-    res.writeHead(403, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'Not from this server.' }));
+  if (!isInternal(req)) {
+    refuse(res, 403, 'Not from this server.');
     return;
   }
 
@@ -869,31 +1066,28 @@ const projectWork = async (req, res) => {
  * X-Forwarded-For, and a direct one from the app on the same machine does not.
  */
 const projectFiles = async (req, res) => {
-  const forwarded = req.headers['x-forwarded-for'] || req.headers['x-real-ip'];
-  const token = process.env.XECUTR_PROJECT_TOKEN || '';
-  if (forwarded) {
-    res.writeHead(403, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'Not from this server.' }));
+  // Only this host may publish: a request through Caddy is someone else's, and
+  // this endpoint writes files to this machine's disk.
+  if (!isInternal(req)) {
+    refuse(res, 403, 'Not from this server.');
     return;
   }
-  if (token && req.headers['x-xecutr-token'] !== token) {
-    res.writeHead(403, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'Bad project token.' }));
+  const token = process.env.XECUTR_PROJECT_TOKEN || '';
+  if (token && req.headers['x-xecutr-token'] !== token && !safeEqual(bearerToken(req), token)) {
+    refuse(res, 403, 'Bad project token.');
     return;
   }
 
   let body;
   try {
-    body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-  } catch {
-    res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'Bad body.' }));
+    body = JSON.parse((await readBody(req, MAX_PROJECT_BODY)).toString('utf8') || '{}');
+  } catch (err) {
+    refuse(res, err?.tooLarge ? 413 : 400, err?.message || 'Bad body.');
     return;
   }
 
   if (!body.projectId) {
-    res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: 'A project id is required.' }));
+    refuse(res, 400, 'A project id is required.');
     return;
   }
 
@@ -919,6 +1113,18 @@ const projectFiles = async (req, res) => {
     res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
   }
 };
+
+/**
+ * Run a handler so a rejection answers instead of vanishing. Handlers here are
+ * async and called without awaiting, and a body that was refused (too large, or
+ * a connection that died mid-read) rejects rather than returns.
+ */
+const run = (handler) => (req, res) =>
+  Promise.resolve(handler(req, res)).catch((err) => {
+    console.log(`[gateway] handler failed: ${err?.stack || err}`);
+    if (!res.headersSent) refuse(res, err?.tooLarge ? 413 : 500, err?.message || 'The gateway failed that request.');
+    else res.end();
+  });
 
 const server = http.createServer((req, res) => {
   let pathname = '/';
@@ -948,6 +1154,10 @@ const server = http.createServer((req, res) => {
     }
   }
 
+  // Everything this file answers that costs the machine something: a caller that
+  // is not this host has to present the token, or stay inside its allowance.
+  if (gatewayOwned(pathname) && !isInternal(req) && !externalAllowed(req, res, pathname)) return;
+
   if (pathname === '/api/health' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, name: 'xecutr', time: new Date().toISOString() }));
@@ -956,28 +1166,28 @@ const server = http.createServer((req, res) => {
     // the /higgs prefix in every asset and link, so the path is passed as is.
     proxy(HIGGS)(req, res);
   } else if (pathname === '/api/project-files' && req.method === 'POST') {
-    projectFiles(req, res);
+    run(projectFiles)(req, res);
   } else if (pathname === '/api/project-work' && req.method === 'GET') {
-    projectWork(req, res);
+    run(projectWork)(req, res);
   } else if (pathname === '/api/providers' && (req.method === 'GET' || req.method === 'POST')) {
-    providerCatalogue(req, res);
+    run(providerCatalogue)(req, res);
   } else if (pathname === '/api/uploads' && req.method === 'POST') {
-    upload(req, res);
+    run(upload)(req, res);
   } else if (pathname === '/api/chat/abort' && req.method === 'POST') {
-    abortTurn(req, res);
+    run(abortTurn)(req, res);
   } else if (pathname === '/api/telegram' && req.method === 'GET') {
-    telegramStatus(res);
+    run(telegramStatus)(res);
   } else if (pathname.startsWith('/api/telegram/') && req.method === 'POST') {
-    telegramWebhook(pathname, req, res);
+    run((request, response) => telegramWebhook(pathname, request, response))(req, res);
   } else if (pathname.startsWith('/api/voice/') && req.method === 'POST') {
-    voiceTurn(pathname, req, res);
+    run((request, response) => voiceTurn(pathname, request, response))(req, res);
   } else if (pathname === '/api/chat' && req.method === 'POST') {
-    chatTurn(req, res);
+    run(chatTurn)(req, res);
   } else if (pathname.startsWith('/api/higgs/')) {
     // The studio's platform contract, answered from the media service.
-    higgs.handle(pathname, req, res);
+    run((request, response) => higgs.handle(pathname, request, response))(req, res);
   } else if (pathname.startsWith('/api/media/') || pathname.startsWith('/media/')) {
-    mediaProxy(pathname, req, res);
+    run((request, response) => mediaProxy(pathname, request, response))(req, res);
   } else if (BASE44_PREFIXES.some((p) => pathname.startsWith(p))) {
     proxy(BACKEND)(req, res);
   } else {
@@ -1011,6 +1221,25 @@ server.on('upgrade', (req, socket, head) => {
   upstream.end(head);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[gateway] public port ${PORT} — ollama ${OLLAMA} (model ${DEFAULT_MODEL}), app ${FRONT.origin}`);
+// A rejected promise in a handler must not take the gateway down: on Node 22 an
+// unhandled rejection is fatal, and one bad turn would stop every model for
+// everyone until the container restarts.
+process.on('unhandledRejection', (err) => {
+  console.log(`[gateway] unhandled rejection: ${err?.stack || err}`);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(
+    `[gateway] listening on ${HOST}:${PORT} — ollama ${OLLAMA} (model ${DEFAULT_MODEL}), app ${FRONT.origin}`,
+  );
+  if (HOST === '127.0.0.1' || HOST === '::1') {
+    console.log('[gateway] bound to loopback: only this machine (and the proxy on it) can reach it');
+  } else {
+    console.log(`[gateway] WARNING: bound to ${HOST} — anyone who reaches the port calls it directly`);
+  }
+  console.log(
+    TOKEN
+      ? '[gateway] forwarded calls must present XECUTR_API_TOKEN'
+      : '[gateway] no XECUTR_API_TOKEN: forwarded calls are rate-limited per address instead',
+  );
 });

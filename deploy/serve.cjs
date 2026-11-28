@@ -12,7 +12,10 @@
  *   node deploy/serve.cjs
  *
  * Environment:
- *   PORT            public port                          (default 8080)
+ *   PORT            port                                 (default 8080)
+ *   HOST            address to bind                      (default 127.0.0.1 — the
+ *                   proxy in front of it runs on this machine; HOST=0.0.0.0 puts
+ *                   the app on the server's public address instead)
  *   FRONT_ORIGIN    where the app build is running       (default http://127.0.0.1:8082)
  *   BASE44_BACKEND  where Base44's platform API lives    (default https://base44.app)
  */
@@ -21,6 +24,7 @@ const http = require('node:http');
 const https = require('node:https');
 
 const PORT = Number(process.env.PORT || '8080');
+const HOST = process.env.HOST || '127.0.0.1';
 const FRONT = new URL(process.env.FRONT_ORIGIN || 'http://127.0.0.1:8082');
 const BACKEND = new URL(process.env.BASE44_BACKEND || 'https://base44.app');
 
@@ -118,8 +122,8 @@ server.on('error', (error) => {
   console.error('[serve] server error:', error && error.stack ? error.stack : error);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, HOST, () => {
   console.log(
-    `[serve] public port ${PORT} — app ${FRONT.origin}, Base44 backend ${BACKEND.origin}`,
+    `[serve] ${HOST}:${PORT} — app ${FRONT.origin}, Base44 backend ${BACKEND.origin}`,
   );
 });
