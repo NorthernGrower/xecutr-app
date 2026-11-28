@@ -18,6 +18,8 @@ Environment:
   MEDIA_IMAGE_GUIDANCE  CFG for that model           (default 0 — turbo models are
                        distilled for unconditional guidance; an older SD1.5 model
                        wants 7 and 20+ steps instead)
+  MEDIA_IMAGE_SUFFIX  asked against watermarks       (default "no signature, no
+                       watermark, no text"; empty string turns it off)
   MEDIA_VIDEO_MODEL  animatediff | modelscope        (default animatediff)
   MEDIA_MUSIC_MODEL  text-to-music model             (default facebook/musicgen-small)
   MEDIA_IDLE_UNLOAD  seconds idle before freeing RAM  (default 420)
@@ -43,6 +45,12 @@ DATA.mkdir(parents=True, exist_ok=True)
 IMAGE_MODEL = os.environ.get("MEDIA_IMAGE_MODEL", "stabilityai/sdxl-turbo")
 IMAGE_STEPS = int(os.environ.get("MEDIA_IMAGE_STEPS", "2"))
 IMAGE_GUIDANCE = float(os.environ.get("MEDIA_IMAGE_GUIDANCE", "0"))
+
+# SDXL-turbo sometimes paints a signature, a stamp or a line of text into a
+# photo-like image. It has no negative prompt to put this in (guidance is 0, so
+# CFG is off and a negative prompt is never read), so the ask is appended to the
+# prompt itself. Empty string turns it off.
+IMAGE_SUFFIX = os.environ.get("MEDIA_IMAGE_SUFFIX", "no signature, no watermark, no text").strip()
 VIDEO_MODEL = os.environ.get("MEDIA_VIDEO_MODEL", "animatediff")
 IDLE_UNLOAD = int(os.environ.get("MEDIA_IDLE_UNLOAD", "420"))
 PORT = int(os.environ.get("PORT", "8090"))
@@ -217,6 +225,15 @@ def ticker(job, steps, span=(0.15, 0.95)):
     return tick
 
 
+def with_no_marks(prompt):
+    """The prompt as the model reads it: the person's own words, then the ask
+    against signatures and stamps — once, and only if they did not say it."""
+    text = str(prompt or "").strip()
+    if not IMAGE_SUFFIX or IMAGE_SUFFIX.lower() in text.lower():
+        return text
+    return f"{text}, {IMAGE_SUFFIX}"
+
+
 def run_image(job):
     import torch
 
@@ -230,7 +247,7 @@ def run_image(job):
 
     generator = torch.Generator("cpu").manual_seed(seed)
     result = pipe(
-        prompt=job["prompt"],
+        prompt=with_no_marks(job["prompt"]),
         num_inference_steps=steps,
         guidance_scale=IMAGE_GUIDANCE,
         width=width,
@@ -557,6 +574,9 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True,
                     "device": "cpu",
                     "image_model": IMAGE_MODEL,
+                    "image_steps": IMAGE_STEPS,
+                    "image_guidance": IMAGE_GUIDANCE,
+                    "image_suffix": IMAGE_SUFFIX,
                     "video_model": VIDEO_MODEL if VIDEO_MODEL == "modelscope" else f"AnimateDiff-Lightning/{ANIMATEDIFF_BASE}",
                     "music_model": MUSIC_MODEL,
                     "loaded": [k for k, v in PIPES.items() if v is not None],
