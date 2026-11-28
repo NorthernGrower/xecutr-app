@@ -16,7 +16,9 @@ const KINDS = [
   { id: "music", label: "music", icon: Music2, hint: "about 2-3 min of CPU per 30 s of audio" },
 ];
 
-const SIZES = [512, 768, 1024];
+// One size, picked on the evidence: 768 px is sharp in half a minute, 1024 costs
+// three times that for detail this box cannot use.
+const SIZES = [768];
 const TRIAL_SIZES = [384, 512];
 
 /** MusicGen renders a window at a time; a long track is the sum of its windows. */
@@ -101,8 +103,8 @@ export default function MediaDialog({ open, onOpenChange, onGenerated, anonymous
           </DialogTitle>
           <DialogDescription className="font-body text-[12px] leading-relaxed text-muted-foreground">
             Runs the open Hugging Face models installed on this server. One job at a time — an
-            image takes about half a minute (a minute and a half at 1024), a short track about two
-            minutes, clips take minutes, and a running job holds the model in RAM.{anonymous ? " The free trial has no clips, 30 s tracks and 512px images." : ""}
+            image takes about half a minute at 768 px, a short track about two minutes, clips take
+            minutes, and a running job holds the model in RAM.{anonymous ? " The free trial has no clips, 30 s tracks and 512px images." : ""}
           </DialogDescription>
         </DialogHeader>
 

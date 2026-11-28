@@ -44,8 +44,13 @@ const CLIP_SIZE = 320;
 /** The media service takes at most 1200 characters of prompt. */
 const MAX_PROMPT = 1200;
 
-/** Its own sizes, by the resolution the studio asked for. */
-const IMAGE_SIZES = { '1k': 768, '2k': 1024, '4k': 1024 };
+/**
+ * Every still comes back at 768 px, whatever resolution the studio asks for.
+ * 1024 was measured too: 97 s against 37 s, and the extra detail is not worth
+ * three times the wait on this box. The shape below keeps that pixel count, so a
+ * 16:9 still is 1024x576 and costs the same as a 768 square.
+ */
+const IMAGE_SIZE = 768;
 
 /** The shapes the studio offers, as a width-to-height ratio. */
 const ASPECT = { '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1, '4:3': 4 / 3, '3:4': 3 / 4 };
@@ -111,9 +116,6 @@ module.exports = function createHiggs(options) {
    */
   const isClip = (model) => /video|motion-control|camera-control/i.test(model);
 
-  const sizeFor = (resolution) =>
-    IMAGE_SIZES[String(resolution || '').toLowerCase()] || 512;
-
   const jobFor = (model, body) => {
     const prompt = String(body.prompt || '').trim().slice(0, MAX_PROMPT);
     if (!prompt) throw new Error('a prompt is required');
@@ -130,8 +132,8 @@ module.exports = function createHiggs(options) {
         steps: CLIP_STEPS,
       };
     }
-    const size = sizeFor(body.resolution);
-    return { kind: 'image', prompt, size, ...shapeFor(size, body.aspect_ratio) };
+    // The studio's resolution is a wish; 768 px is what this box is set to.
+    return { kind: 'image', prompt, size: IMAGE_SIZE, ...shapeFor(IMAGE_SIZE, body.aspect_ratio) };
   };
 
   const publicUrl = (file) => (file ? `${publicBase}/media/${encodeURIComponent(file)}` : '');
