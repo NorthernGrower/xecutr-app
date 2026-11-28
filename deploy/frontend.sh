@@ -207,12 +207,24 @@ fi
 # ---------------------------------------------------------- start the media box
 # Image and clip generation runs in its own container so torch and diffusers
 # never touch the host, and its model cache survives a rebuild.
+#
+# The keys file goes in here too, root-only: HF_TOKEN is what lets the media
+# service download a gated model (Stable Audio, for one) and what a hosted music
+# or image API would read.
+GATEWAY_ENV_FILE="${GATEWAY_ENV_FILE:-/root/.xecutr-providers.env}"
+# The OpenHiggsfield studio's key (deploy/gateway/higgs.cjs), root-only too.
+HIGGS_ENV_FILE="${HIGGS_ENV_FILE:-/root/.xecutr-higgs.env}"
+env_args=()
+[ -f "${GATEWAY_ENV_FILE}" ] && env_args+=(--env-file "${GATEWAY_ENV_FILE}")
+[ -f "${HIGGS_ENV_FILE}" ] && env_args+=(--env-file "${HIGGS_ENV_FILE}")
+
 log "Building the media service (image + clip generation, CPU)"
 docker build -f deploy/media/Dockerfile -t xecutr-media . > /root/xecutr-media-build.log 2>&1 \
   || fail "The media image would not build. Paste the last 30 lines of /root/xecutr-media-build.log."
 docker stop xecutr-media >/dev/null 2>&1 || true
 docker rm xecutr-media >/dev/null 2>&1 || true
 docker run -d --name xecutr-media --restart unless-stopped --network host \
+  "${env_args[@]}" \
   -v xecutr-media-data:/data \
   -e PORT=8090 \
   -e MEDIA_IMAGE_MODEL="${MEDIA_IMAGE_MODEL:-stabilityai/sdxl-turbo}" \
@@ -226,13 +238,6 @@ docker run -d --name xecutr-media --restart unless-stopped --network host \
 log "Restarting the gateway with the front-end behind it"
 docker stop xecutr >/dev/null 2>&1 || true
 docker rm xecutr >/dev/null 2>&1 || true
-# Hosted provider keys live in this one root-only file, never in the browser.
-GATEWAY_ENV_FILE="${GATEWAY_ENV_FILE:-/root/.xecutr-providers.env}"
-# The OpenHiggsfield studio's key (deploy/gateway/higgs.cjs), root-only too.
-HIGGS_ENV_FILE="${HIGGS_ENV_FILE:-/root/.xecutr-higgs.env}"
-env_args=()
-[ -f "${GATEWAY_ENV_FILE}" ] && env_args+=(--env-file "${GATEWAY_ENV_FILE}")
-[ -f "${HIGGS_ENV_FILE}" ] && env_args+=(--env-file "${HIGGS_ENV_FILE}")
 docker run -d --name xecutr --restart unless-stopped --network host \
   "${env_args[@]}" \
   -v "${PROJECTS_HOST_DIR:-/srv/xecutr/projects}:/projects" \

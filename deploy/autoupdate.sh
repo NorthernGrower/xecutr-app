@@ -91,12 +91,19 @@ fi
 
 # The media service (torch + diffusers) is its own image, so a change to it is a
 # rebuild of that one container; its model cache lives in a volume, not the image.
+#
+# The root-only keys file is passed in here too: HF_TOKEN is what lets the service
+# download a gated model, and what a hosted music or image API would read.
+GATEWAY_ENV_FILE="${GATEWAY_ENV_FILE:-/root/.xecutr-providers.env}"
+media_env_args=()
+[ -f "${GATEWAY_ENV_FILE}" ] && media_env_args+=(--env-file "${GATEWAY_ENV_FILE}")
 if printf '%s\n' "${changed}" | grep -q '^deploy/media/'; then
     log "Rebuilding the media image (a few minutes — torch and diffusers)"
     if docker build -f deploy/media/Dockerfile -t xecutr-media .; then
         docker rm -f xecutr-media >/dev/null 2>&1 || true
         docker run -d --name xecutr-media \
             --restart unless-stopped --network host \
+            "${media_env_args[@]}" \
             -v xecutr-media-data:/data \
             -e PORT=8090 \
             -e MEDIA_IMAGE_MODEL="${MEDIA_IMAGE_MODEL:-stabilityai/sdxl-turbo}" \
