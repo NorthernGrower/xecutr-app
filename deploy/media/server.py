@@ -21,7 +21,9 @@ Environment:
   MEDIA_IMAGE_SUFFIX  asked against watermarks       (default "no signature, no
                        watermark, no text"; empty string turns it off)
   MEDIA_VIDEO_MODEL  animatediff | modelscope        (default animatediff)
-  MEDIA_MUSIC_MODEL  text-to-music model             (default facebook/musicgen-small)
+  MEDIA_MUSIC_MODEL  text-to-music model             (default
+                       facebook/musicgen-stereo-small — stereo, and the same
+                       speed as the mono small it replaces)
   MEDIA_IDLE_UNLOAD  seconds idle before freeing RAM  (default 420)
   PORT               listen port                     (default 8090)
 """
@@ -60,7 +62,7 @@ ANIMATEDIFF_ADAPTER = os.environ.get("MEDIA_ANIMATEDIFF_ADAPTER", "guoyww/animat
 ANIMATEDIFF_LORA = os.environ.get("MEDIA_ANIMATEDIFF_LORA", "ByteDance/AnimateDiff-Lightning")
 ANIMATEDIFF_WEIGHTS = os.environ.get("MEDIA_ANIMATEDIFF_WEIGHTS", "animatediff_lightning_4step_diffusers.safetensors")
 MODELSCOPE_MODEL = os.environ.get("MEDIA_MODELSCOPE_MODEL", "damo-vilab/text-to-video-ms-1.7b")
-MUSIC_MODEL = os.environ.get("MEDIA_MUSIC_MODEL", "facebook/musicgen-small")
+MUSIC_MODEL = os.environ.get("MEDIA_MUSIC_MODEL", "facebook/musicgen-stereo-small")
 
 LIMITS = {
     "image": {"size": (256, 1024), "steps": (1, 8)},
@@ -339,16 +341,18 @@ MUSIC_SEGMENT_SECONDS = 30
 
 
 def crossfade(chunks, fade, np):
-    """Join PCM windows, blending the tail of one into the head of the next."""
+    """Join PCM windows along time, blending the tail of one into the head of the
+    next. Channels ride on the first axis, so a mono answer (samples,) and a
+    stereo one (channels, samples) both work."""
     out = chunks[0]
     for nxt in chunks[1:]:
-        if fade <= 0 or len(nxt) <= fade or len(out) <= fade:
-            out = np.concatenate([out, nxt])
+        if fade <= 0 or nxt.shape[-1] <= fade or out.shape[-1] <= fade:
+            out = np.concatenate([out, nxt], axis=-1)
             continue
         ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
-        head = nxt[:fade] * ramp
-        tail = out[-fade:] * (1.0 - ramp)
-        out = np.concatenate([out[:-fade], tail + head, nxt[fade:]])
+        head = nxt[..., :fade] * ramp
+        tail = out[..., -fade:] * (1.0 - ramp)
+        out = np.concatenate([out[..., :-fade], tail + head, nxt[..., fade:]], axis=-1)
     return out
 
 
@@ -401,11 +405,14 @@ def run_music(job):
             stopping_criteria=[progress_for(base, span, tokens)],
         )
 
-        chunk = result[0, 0].float().cpu().numpy()
+        # A stereo model answers (channels, samples), a mono one (samples,).
+        chunk = result[0].float().cpu().numpy()
+        if chunk.ndim == 1:
+            chunk = chunk[None, :]
         wanted = take * rate
         if chunk.shape[-1] < wanted:
-            chunk = np.pad(chunk, (0, wanted - chunk.shape[-1]))
-        chunks.append(chunk[:wanted])
+            chunk = np.pad(chunk, ((0, 0), (0, wanted - chunk.shape[-1])))
+        chunks.append(chunk[..., :wanted])
         done += take
         log(f"music: window {index + 1}/{windows} done ({done}s of {target}s)")
 
@@ -413,14 +420,16 @@ def run_music(job):
     audio = np.clip(crossfade(chunks, rate // 12, np), -1.0, 1.0)  # ~0.08 s blend
     # 16-bit PCM: WAV written from float32 is unplayable in some browsers.
     pcm = (audio * 32767.0).astype("<i2")
+    channels = audio.shape[0]
 
     name = f"{job['id']}.wav"
     wav_path = DATA / name
     with wave.open(str(wav_path), "wb") as out:
-        out.setnchannels(1)
+        out.setnchannels(channels)
         out.setsampwidth(2)
         out.setframerate(rate)
-        out.writeframes(pcm.tobytes())
+        # WAV wants the channels interleaved, and `pcm` is (channels, samples).
+        out.writeframes(pcm.T.tobytes())
     job["file"] = to_mp3(wav_path) or name
 
 
