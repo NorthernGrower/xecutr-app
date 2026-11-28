@@ -16,6 +16,8 @@ const requestSchema = z.object({
   size: z.number().int().min(256).max(768).optional(),
   frames: z.number().int().min(8).max(32).optional(),
   seconds: z.number().int().min(5).max(480).optional(),
+  // A song's words. The local model ignores them; a model that sings does not.
+  lyrics: z.string().trim().max(4000).optional(),
   seed: z.number().int().min(0).max(2147483647).optional(),
 });
 

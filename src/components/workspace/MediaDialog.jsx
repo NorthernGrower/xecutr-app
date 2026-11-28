@@ -52,6 +52,8 @@ export default function MediaDialog({ open, onOpenChange, onGenerated, anonymous
 
   const [kind, setKind] = useState("image");
   const [prompt, setPrompt] = useState("");
+  // A song's words: stored, and carried on the job for a model that can sing.
+  const [lyrics, setLyrics] = useState("");
   // 768 is where this server's image model is sharp and still half a minute; the
   // trial keeps to 512, which costs it nothing in quality and less in CPU.
   const [size, setSize] = useState(anonymous ? 512 : 768);
@@ -82,7 +84,7 @@ export default function MediaDialog({ open, onOpenChange, onGenerated, anonymous
 
     const request =
       kind === "music"
-        ? { kind, prompt: text, seconds }
+        ? { kind, prompt: text, seconds, ...(lyrics.trim() ? { lyrics: lyrics.trim() } : {}) }
         : kind === "image"
           ? { kind, prompt: text, size, steps }
           : { kind, prompt: text, size, steps: Math.max(steps, 4), frames };
@@ -142,19 +144,29 @@ export default function MediaDialog({ open, onOpenChange, onGenerated, anonymous
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {kind === "music" ? (
-                <Field label="length">
-                  <select
-                    value={seconds}
-                    onChange={(e) => setSeconds(Number(e.target.value))}
-                    className={selectClass}
-                  >
-                    {secondOptions.map((value) => (
-                      <option key={value} value={value}>
-                        {lengthLabel(value)}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                <>
+                  <Field label="length">
+                    <select
+                      value={seconds}
+                      onChange={(e) => setSeconds(Number(e.target.value))}
+                      className={selectClass}
+                    >
+                      {secondOptions.map((value) => (
+                        <option key={value} value={value}>
+                          {lengthLabel(value)}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+
+                  <textarea
+                    value={lyrics}
+                    onChange={(e) => setLyrics(e.target.value)}
+                    rows={4}
+                    placeholder="[verse] … [chorus] …  optional — the words, for a model that sings"
+                    className="w-full resize-none rounded-sm border border-white/10 bg-[#11151a] px-3 py-2.5 font-body text-[12px] leading-relaxed text-[#eef3f8] outline-none placeholder:text-[#7e8b99] focus:border-[#b0c4de]/40"
+                  />
+                </>
               ) : (
                 <>
                   <Field label="size">

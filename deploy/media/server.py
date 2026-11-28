@@ -386,6 +386,8 @@ def run_music(job):
         return Progress()
 
     log(f"music: {target}s in {windows} window(s) of up to {window}s")
+    if job["params"].get("lyrics"):
+        log("music: lyrics travelled with this job; the local model makes instrumentals")
     for index in range(windows):
         take = min(window, target - done)
         tokens = max(1, take * MUSIC_TOKENS_PER_SECOND)
@@ -493,6 +495,12 @@ def sanitise(body):
     if kind == "music":
         low, high = limits["duration"]
         params["seconds"] = bounded("seconds", 10, low, high)
+        # Lyrics ride with the job for a model that can sing them. The local
+        # MusicGen makes instrumentals, so it reads none of this: it is here so a
+        # song model — a hosted one, or a bigger box — gets them unchanged.
+        lyrics = str(body.get("lyrics") or "").strip()
+        if lyrics:
+            params["lyrics"] = lyrics[:4000]
         if body.get("seed") not in (None, ""):
             params["seed"] = bounded("seed", 0, 0, 2**31 - 1)
         return {"kind": kind, "prompt": prompt, "params": params}
