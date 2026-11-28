@@ -775,6 +775,11 @@ const chatTurn = async (req, res) => {
     // A refusal or a failed turn is not an answer: the next candidate takes it.
     reason = answer.refusal ? 'refusal' : 'error';
     previous = route.modelLabel;
+    // The strip says only "error"; the reason itself belongs in the log, where
+    // it is the difference between a rate limit and a retired model.
+    if (answer.error) {
+      console.log(`[gateway] ${route.name} (${route.modelLabel}) failed: ${answer.error}`);
+    }
 
     // A refusal is the abliterated model's job. It goes to the front of what is
     // left, ahead of the fast local model that would decline the same way and

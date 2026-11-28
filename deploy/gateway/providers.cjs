@@ -503,8 +503,9 @@ const noteStatus = (providerId, status) => {
 /**
  * Only providers that can answer now, each with the models it actually lists.
  * A provider with no key, or a keyless one that never answered, is not shown.
- * The order is the routing order: fastest hosted first, a cooling provider
- * further down, this server's models last.
+ * The order is the routing order: fastest hosted first, this server's models
+ * last. A provider in cooldown is still listed — the picker says so — but the
+ * automatic route skips it until it has room again.
  */
 async function catalog(clientKeys) {
   const entries = await Promise.all(
@@ -628,11 +629,12 @@ function candidates({ providerId, model, clientKeys, catalogue, hasImages = fals
       return (SPEED[a.id] ?? 50) - (SPEED[b.id] ?? 50);
     });
 
-  // Providers with no tokens left right now go last; one that still has room
-  // answers instead.
-  const ready = hosted.filter((p) => !p.cooling);
-  const cooling = hosted.filter((p) => p.cooling);
-  const ordered = [...ready, ...cooling];
+  // A provider in cooldown has just answered 429 or 402: trying it again spends
+  // a round trip to be told the same thing, and the turn shows a failed hop
+  // before the model that actually answers. It is left out of the automatic
+  // route until its cooldown expires — a pin still uses it, because then the
+  // person asked for that provider by name.
+  const ordered = hosted.filter((p) => !p.cooling);
 
   const first = heavy ? job?.why || 'heavy task' : 'fastest available';
   const next = heavy ? 'next strongest' : 'next fastest';

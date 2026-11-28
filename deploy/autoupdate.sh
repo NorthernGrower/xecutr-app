@@ -84,9 +84,17 @@ if printf '%s\n' "${changed}" | grep -Eq '^(src|public|package\.json|vite\.confi
     log "Restarting xecutr-frontend"
     systemctl restart xecutr-frontend
 fi
+# The standalone proxy (deploy/serve.cjs) is only for a deployment without the
+# gateway container, as clean-install.sh sets up. It binds the same port 8080, so
+# restarting it where it is not enabled takes the port from the gateway and the
+# gateway then cannot start at all ("listen EADDRINUSE 127.0.0.1:8080").
 if printf '%s\n' "${changed}" | grep -q '^deploy/serve'; then
-    log "Restarting xecutr-proxy"
-    systemctl restart xecutr-proxy
+    if systemctl is-enabled --quiet xecutr-proxy 2>/dev/null; then
+        log "Restarting xecutr-proxy"
+        systemctl restart xecutr-proxy
+    else
+        log "deploy/serve changed — xecutr-proxy is not enabled here, leaving it alone"
+    fi
 fi
 
 # The media service (torch + diffusers) is its own image, so a change to it is a
