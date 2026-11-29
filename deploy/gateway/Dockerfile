@@ -6,7 +6,7 @@ FROM node:22-slim
 # carries git and the CLI itself. Pinned: a newer release must be a deliberate
 # change, not something a rebuild picks up.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates \
+ && apt-get install -y --no-install-recommends git ca-certificates procps \
  && rm -rf /var/lib/apt/lists/* \
  && npm install -g rea-agents@6.10.1
 
