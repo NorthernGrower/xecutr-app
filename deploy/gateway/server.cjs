@@ -52,6 +52,8 @@ const providers = require('./providers.cjs');
 const { createTelegram } = require('./telegram.cjs');
 const projects = require('./projects.cjs');
 const createHiggs = require('./higgs.cjs');
+// REA (github.com/morluto/rea): reverse-engineering on this machine.
+const rea = require('./rea.cjs');
 
 const PORT = Number(process.env.PORT || '8080');
 const OLLAMA = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
@@ -286,6 +288,29 @@ const refuse = (res, status, error) => {
 };
 
 /**
+ * One REA inspection (POST /api/rea): a public repository, cloned shallow and
+ * read by the reverse-engineering CLI on this machine. It spends a minute or two
+ * of CPU and disk, which is why a forwarded caller needs the token for it.
+ */
+const reaInspect = async (req, res) => {
+  let body = {};
+  try {
+    body = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+  } catch {
+    refuse(res, 400, 'Send a JSON body.');
+    return;
+  }
+
+  const result = body.doctor ? await rea.doctor() : await rea.inspect(body.target);
+  const payload = JSON.stringify(result);
+  res.writeHead(result.ok ? 200 : 400, {
+    'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(payload),
+  });
+  res.end(payload);
+};
+
+/**
  * The endpoints this file itself answers that cost this machine something: a
  * model turn, an upload written to disk, a generation queued on the CPU. These
  * are the ones a stranger may not reach. Everything else under /api is the app's
@@ -302,6 +327,7 @@ const gatewayOwned = (pathname) => {
   if (pathname === '/api/providers' || pathname === '/api/uploads') return true;
   if (pathname === '/api/telegram') return true;
   if (pathname === '/api/project-files' || pathname === '/api/project-work') return true;
+  if (pathname === '/api/rea') return true;
   return pathname.startsWith('/api/media/');
 };
 
@@ -500,6 +526,18 @@ const withMediaReminder = (text) => {
   return `${text}${MEDIA_REMINDER}`;
 };
 
+/**
+ * What the model is told when REA is switched on for a project. It is a reminder
+ * next to the question rather than a line in a long system prompt, the same trick
+ * that makes the file and media markers reliable on a small model. Inspection is
+ * read-only, so it is allowed in plan mode too — it is how a plan learns what an
+ * existing app actually does.
+ */
+const REA_REMINDER =
+  '\n\n[REA TOOL] REA is on this machine: it reverse-engineers an existing app so this project can copy how a feature works. ' +
+  'When the request is about understanding or matching another app, reply with two sentences at most, then one final line of exactly this form: ' +
+  '[[rea: owner/repo]] — a public GitHub repository. Do not explain the marker and do not repeat this rule: the app runs the inspection and sends the evidence back.';
+
 /** A word that asks for work on the project's files, not for an answer. */
 const BUILD_INTENT =
   /\b(build|create|make|write|implement|scaffold|generate|add|fix|refactor|rewrite|change|update|design|code|develop|port|download|clone|import|recreate|replicate)\b/i;
@@ -661,6 +699,9 @@ const chatTurn = async (req, res) => {
   // The media reminder is for "make me an image"; someone who pasted one is
   // asking about that picture, not ordering a new one.
   if (lastUser && !images.length) lastUser.text = withMediaReminder(lastUser.text);
+  // REA is off unless the project switched it on, so a project without it gets
+  // exactly the turn it got before.
+  if (lastUser && body.rea === true) lastUser.text = `${lastUser.text}${REA_REMINDER}`;
 
   const conversation = turns.filter((m) => m.text || m.images?.length);
   const system = systemPrompt(body, uploadNotes);
@@ -1188,6 +1229,8 @@ const server = http.createServer((req, res) => {
     run((request, response) => voiceTurn(pathname, request, response))(req, res);
   } else if (pathname === '/api/chat' && req.method === 'POST') {
     run(chatTurn)(req, res);
+  } else if (pathname === '/api/rea' && req.method === 'POST') {
+    run(reaInspect)(req, res);
   } else if (pathname.startsWith('/api/higgs/')) {
     // The studio's platform contract, answered from the media service.
     run((request, response) => higgs.handle(pathname, request, response))(req, res);

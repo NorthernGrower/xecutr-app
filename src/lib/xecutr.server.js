@@ -309,3 +309,24 @@ export async function fetchMediaJob(id) {
     return { ...payload, url };
   }
 }
+
+/**
+ * POST /api/rea — one reverse-engineering inspection on this machine. The
+ * gateway clones a public repository and reads it, so this takes a minute or two
+ * and its bounds live on the server side (deploy/gateway/rea.cjs).
+ */
+export async function postRea(target) {
+  try {
+    const res = await gateway("/api/rea", {
+      method: "POST",
+      body: JSON.stringify({ target }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body?.ok) {
+      return { ok: false, target, error: body?.error || refusal(res.status, "") };
+    }
+    return body;
+  } catch (err) {
+    return { ok: false, target, error: String(err?.message || err) };
+  }
+}

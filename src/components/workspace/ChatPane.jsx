@@ -13,10 +13,11 @@ import useKeyboardInset from "@/hooks/use-keyboard-inset";
 import useMediaJob from "@/hooks/use-media-job";
 import { attachArtifact, xecutrCatalog } from "@/lib/chat";
 import { mergeCatalog, modelLabel } from "@/lib/catalog";
-import { isTextLike, readKeys, readSettings, saveSettings } from "@/lib/providers";
+import { isTextLike, readKeys, readRea, readSettings, saveRea, saveSettings } from "@/lib/providers";
 import { imageAttachment, imageFilesFrom } from "@/lib/images";
 import { fileBlocks, textOfMessage } from "@/lib/text-segments";
 import { addTrialMessage } from "@/lib/trial";
+import { reaInspect, reaMessage } from "@/lib/rea";
 
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const MAX_INSPECT = 8 * 1024 * 1024;
@@ -72,6 +73,13 @@ export default function ChatPane({
   const [elapsed, setElapsed] = useState(0);
   const [bannerClosed, setBannerClosed] = useState(false);
   const [pending, setPending] = useState(pendingPrompt || "");
+  // REA: switched on per project, and the target the model asked to inspect.
+  const [reaOn, setReaOn] = useState(false);
+  const [reaTarget, setReaTarget] = useState("");
+  const [reaBusy, setReaBusy] = useState(false);
+  // The numbered steps of the last plan-mode reply, ready to become tasks.
+  const [roadmap, setRoadmap] = useState([]);
+  const [roadmapBusy, setRoadmapBusy] = useState(false);
 
   // Gateway catalogue plus the shipped provider/models list, so every free
   // model (OVH included) is pickable even before the catalogue answers.
@@ -306,6 +314,8 @@ export default function ChatPane({
     initialMessages,
     onFiles: writeFiles,
     onMedia: saveGenerated,
+    onRea: setReaTarget,
+    onPlan: setRoadmap,
     onFinish: (result) => {
       // The server wrote the turn itself (so a closed tab loses nothing); the
       // browser only falls back when there was no project to write into.
@@ -320,6 +330,64 @@ export default function ChatPane({
   });
 
   attachRef.current = attachMedia;
+
+  /** Whether REA is on is a per-project switch, remembered on this device. */
+  useEffect(() => {
+    setReaOn(readRea(projectId || "trial"));
+  }, [projectId]);
+
+  const toggleRea = () => {
+    const next = !reaOn;
+    setReaOn(next);
+    saveRea(projectId || "trial", next);
+    if (!next) setReaTarget("");
+  };
+
+  /**
+   * Runs the inspection the model asked for, then puts the evidence in the
+   * prompt rather than sending it: the person decides whether to spend the turn,
+   * and can read what REA found first.
+   */
+  const runRea = async () => {
+    const target = reaTarget.trim();
+    if (!target || reaBusy) return;
+    setReaBusy(true);
+    try {
+      const result = await reaInspect({ data: { target } });
+      if (!result?.ok) {
+        setNotice(result?.error || "REA could not inspect that repository.");
+        return;
+      }
+      setReaTarget("");
+      setPrompt(reaMessage(result.target || target, result.evidence || ""));
+    } finally {
+      setReaBusy(false);
+    }
+  };
+
+  /** A plan's numbered steps become the project's task list, unchanged. */
+  const addRoadmap = async () => {
+    const pid = projectRef.current;
+    if (!pid || trial || roadmapBusy || !roadmap.length) return;
+    setRoadmapBusy(true);
+    try {
+      for (const title of roadmap) {
+        await base44.entities.AgentTask.create({
+          project_id: pid,
+          title,
+          status: "queued",
+          kind: "build",
+        });
+      }
+      setNotice(`${roadmap.length} roadmap steps are in this project's task list.`);
+      setRoadmap([]);
+      savedRef.current?.();
+    } catch (err) {
+      setNotice(String(err?.message || "The tasks could not be written."));
+    } finally {
+      setRoadmapBusy(false);
+    }
+  };
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -369,6 +437,7 @@ export default function ChatPane({
       projectId: projectRef.current || null,
       keys: keysFor(settingsRef.current.providerId),
       mode,
+      rea: reaOn,
     });
   };
 
@@ -489,6 +558,7 @@ export default function ChatPane({
       projectId: projectId || null,
       keys: keysFor(settings.providerId),
       mode,
+      rea: reaOn,
     });
     savedRef.current?.();
   };
@@ -702,6 +772,80 @@ export default function ChatPane({
           </div>
         )}
 
+        {reaTarget && (
+          <div className="mb-2 rounded-sm border border-[#0e7490]/40 bg-[#0e7490]/[0.06] px-3 py-2">
+            <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-[#0e7490]">
+              rea · reverse engineer
+            </p>
+            <p className="mt-1 font-body text-[12px] leading-relaxed text-foreground">{reaTarget}</p>
+            <p className="mt-1 font-body text-[11.5px] leading-relaxed text-muted-foreground">
+              Cloned and read on the server — a minute or two. The evidence goes into the prompt, so
+              you decide what to ask with it.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={runRea}
+                disabled={reaBusy}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-[#0e7490]/50 bg-[#0e7490]/[0.1] px-3 py-1.5 font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-[#0e7490] transition hover:bg-[#0e7490]/[0.18] disabled:opacity-50"
+              >
+                {reaBusy ? "inspecting…" : "inspect"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setReaTarget("")}
+                className="rounded-sm border border-white/15 px-2 py-1.5 font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground transition hover:border-[#b0c4de]/50 hover:text-white"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+
+        {roadmap.length > 0 && (
+          <div className="mb-2 rounded-sm border border-white/15 bg-white/[0.02] px-3 py-2">
+            <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-[#b0c4de]">
+              roadmap · {roadmap.length} steps
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {roadmap.slice(0, 3).map((step, index) => (
+                <li
+                  key={step}
+                  className="flex gap-2 font-body text-[12px] leading-relaxed text-foreground"
+                >
+                  <span className="font-mono text-[10px] text-muted-foreground">{index + 1}</span>
+                  <span className="min-w-0 flex-1">{step}</span>
+                </li>
+              ))}
+              {roadmap.length > 3 && (
+                <li className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                  +{roadmap.length - 3} more
+                </li>
+              )}
+            </ul>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={addRoadmap}
+                disabled={roadmapBusy || trial || !projectId}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-[#e0f7ff]/35 bg-[#e0f7ff]/[0.06] px-3 py-1.5 font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-[#0e7490] transition hover:bg-[#e0f7ff]/[0.14] disabled:opacity-50"
+              >
+                {roadmapBusy ? "adding…" : "add to tasks"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRoadmap([])}
+                className="rounded-sm border border-white/15 px-2 py-1.5 font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground transition hover:border-[#b0c4de]/50 hover:text-white"
+              >
+                ×
+              </button>
+              <span className="font-body text-[11px] leading-relaxed text-muted-foreground">
+                the plan stays a plan — nothing is built until build mode
+              </span>
+            </div>
+          </div>
+        )}
+
         {attachments.length > 0 && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-sm border border-[#b0c4de]/25 bg-white/[0.02] px-2.5 py-2">
             {attachments.map((item, index) =>
@@ -782,6 +926,18 @@ export default function ChatPane({
                 onDelete={hidePrompt}
                 onToTask={trial || !projectId ? undefined : promptToTask}
               />
+              <button
+                type="button"
+                onClick={toggleRea}
+                title="REA — reverse-engineer an existing app so this project can copy how a feature works"
+                className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.14em] transition ${
+                  reaOn
+                    ? "border-[#0e7490]/60 bg-[#0e7490]/[0.1] text-[#0e7490]"
+                    : "border-white/10 text-muted-foreground hover:border-[#b0c4de]/40 hover:text-white"
+                }`}
+              >
+                rea {reaOn ? "on" : "off"}
+              </button>
               <ModelPicker
                 providers={providers}
                 value={settings}

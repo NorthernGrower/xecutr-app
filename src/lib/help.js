@@ -35,9 +35,9 @@ export const HELP = [
     title: "Plan or build",
     intro: "The toggle beside send decides whether the model may change files.",
     steps: [
-      "plan asks for a written plan and touches nothing — no files, no generated media.",
-      "build lets it write files and run the tools.",
-      "The choice is sent with the turn; plan mode is enforced in the app, not just asked for.",
+      "plan is the planning conversation: talk the idea through, and the reply is a plan plus a roadmap — the steps in order, one line each. It touches nothing: no files, no generated media.",
+      "A plan-mode reply shows its roadmap above the prompt with “add to tasks”: those steps become this project's task list, which rides along with every later turn and survives the conversation being trimmed.",
+      "build lets it write files and run the tools. The choice is sent with the turn; plan mode is enforced in the app and on the server, not just asked for.",
     ],
   },
   {
@@ -69,6 +69,18 @@ export const HELP = [
       "Free tiers exist at Groq, Google AI, Mistral, Cerebras, OpenRouter and Z.ai; OpenAI and Anthropic are paid.",
       "The picker lists only models the provider actually reported to this deployment.",
       "For a shared key that covers every visitor, use the provider-key card in /admin (admin only).",
+    ],
+  },
+  {
+    id: "rea",
+    title: "REA · reverse-engineering an app",
+    intro: "See a feature you like: REA reads how the app does it, so this project can do it too.",
+    steps: [
+      "“rea off” beside the model chip switches it on for that project; the switch is remembered on this device.",
+      "With it on, ask about an app — “make my search work like theirs” — and the reply ends with a [[rea: owner/repo]] line naming a public GitHub repository.",
+      "A card then appears above the prompt with “inspect”: REA clones that repository on the server and reads it statically, and the evidence goes into your prompt rather than being sent — you decide what to ask with it.",
+      "It runs REA's own CLI (github.com/morluto/rea) rather than its MCP setup, because this harness has no MCP client. JavaScript, Electron and .NET targets need no decompiler; a native binary would need Hopper, Ghidra or IDA, which this server does not run.",
+      "An inspection takes a minute or two and is limited to a public repository; the text that comes back is capped so it cannot crowd out the conversation.",
     ],
   },
   {

@@ -201,6 +201,12 @@ export const PROVIDERS = [
 const KEY_STORE = "xecutr:provider-keys";
 const MODEL_STORE = "xecutr:model-cache";
 const SETTINGS_STORE = "xecutr:model-choice";
+/** REA on/off per project, kept apart so a model change never clears it. */
+const REA_STORE = "xecutr:rea";
+
+/** Whether REA inspection is switched on for this project (or the trial). */
+export const readRea = (scope) => Boolean(read(REA_STORE, {})[scope]);
+export const saveRea = (scope, on) => write(REA_STORE, { ...read(REA_STORE, {}), [scope]: Boolean(on) });
 
 export function providerById(id) {
   if (id === GATEWAY.id) return GATEWAY;

@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { abortTurn, ask } from "@/lib/chat";
+import { splitRea } from "@/lib/rea";
+import { roadmapItems } from "@/lib/tasks";
 import { splitMedia, splitTasks, textOfMessage } from "@/lib/text-segments";
 
 let seq = 0;
@@ -16,7 +18,7 @@ const nextTurnId = () => `turn-${Date.now()}-${Math.random().toString(36).slice(
  * shared CPU stops working on an answer nobody is waiting for) and the empty
  * answer bubble is dropped.
  */
-export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, onTasks, onFinish }) {
+export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, onTasks, onRea, onPlan, onFinish }) {
   const [messages, setMessages] = useState(initialMessages);
   const [isLoading, setLoading] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -27,6 +29,8 @@ export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, 
     onFiles,
     onMedia,
     onTasks,
+    onRea,
+    onPlan,
     onFinish,
     loading: false,
     turnId: "",
@@ -36,6 +40,8 @@ export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, 
   live.current.onFiles = onFiles;
   live.current.onMedia = onMedia;
   live.current.onTasks = onTasks;
+  live.current.onRea = onRea;
+  live.current.onPlan = onPlan;
   live.current.onFinish = onFinish;
 
   /** Generated media lands on the message that asked for it, when it is ready. */
@@ -63,7 +69,7 @@ export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, 
     await abortTurn({ data: { turnId } }).catch(() => {});
   }, []);
 
-  const send = useCallback(async ({ text, providerId = "", model = "", attachments = [], projectId = null, keys = null, mode = "build" }) => {
+  const send = useCallback(async ({ text, providerId = "", model = "", attachments = [], projectId = null, keys = null, mode = "build", rea = false }) => {
     if (live.current.loading) return;
 
     const turnId = nextTurnId();
@@ -84,7 +90,7 @@ export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, 
 
     try {
       const result = await ask({
-        data: { prompt: text, messages: history, projectId, providerId, model, attachments, keys, mode, turnId },
+        data: { prompt: text, messages: history, projectId, providerId, model, attachments, keys, mode, rea, turnId },
       });
       if (live.current.cancelled) return;
 
@@ -92,7 +98,9 @@ export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, 
       // Media markers are not prose: they come out of the text and become jobs.
       const { text: withoutMedia, requests } = splitMedia(raw);
       // Task markers are the harness's memory: they become pinned project tasks.
-      const { text: reply, requests: taskRequests } = splitTasks(withoutMedia);
+      const { text: withoutTasks, requests: taskRequests } = splitTasks(withoutMedia);
+      // A REA request is a line the app acts on, never part of the answer.
+      const { text: reply, target: reaTarget } = splitRea(withoutTasks);
 
       setMessages((prev) =>
         prev.map((m) =>
@@ -114,6 +122,16 @@ export default function useXecutrChat({ initialMessages = [], onFiles, onMedia, 
       // guard lives here rather than trusting the reply.
       const wanted = mode === "plan" ? [] : requests;
       if (wanted.length) live.current.onMedia?.(wanted, assistantId);
+      // REA is only reachable when the project switched it on; the gateway is
+      // what told the model it could ask, so the marker is trusted here.
+      if (reaTarget && rea) live.current.onRea?.(reaTarget);
+
+      // A plan turn's numbered steps can be loaded into the task list as they
+      // are: they are the roadmap the person just agreed to.
+      if (mode === "plan" && reply) {
+        const steps = roadmapItems(reply);
+        if (steps.length) live.current.onPlan?.(steps);
+      }
 
       if (reply) {
         live.current.onFinish?.({

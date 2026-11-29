@@ -54,7 +54,7 @@ const withAttachments = (messages, attachments) => {
  * whatever role handling it implements.
  */
 const PLAN_DIRECTIVE =
-  "\n\n[MODE: PLAN ONLY] Do not write, create, modify or delete any files, and do not run any tool that changes anything. Do not emit [[image: …]] or [[video: …]] markers either — media generation happens only when the user asks for it after approving the plan. Study the conversation and the project files provided, then reply with the plan you would follow: what you would build or change, which files are involved, and the order of work. Building starts only after the user approves the plan.";
+  "\n\n[MODE: PLAN ONLY] Do not write, create, modify or delete any files, and do not run any tool that changes anything. Do not emit [[image: …]] or [[video: …]] markers either — media generation happens only when the user asks for it after approving the plan. This is the planning conversation, not the build: talk the idea through, ask what is unclear, and never claim work is done. Reply with two parts. First the plan: what you would build or change, which files are involved, and the order of work. Then a line reading exactly 'Roadmap', followed by the steps as a numbered list — one line each, each a piece of work that can be finished and checked on its own. Nothing is built in this mode: the person loads those steps into the project's task list when they agree with them, and building happens in build mode.";
 
 /**
  * Assembles one turn for this app's own model server: the caller check, the
@@ -220,7 +220,7 @@ export async function buildTurn(data, context) {
     files,
     fileIndex,
     tasks,
-    rea: uploads.length > 0,
+    rea: Boolean(data.rea) || uploads.length > 0,
     uploads,
     keys: anonymous ? {} : forwardableKeys(data.keys || {}),
   };

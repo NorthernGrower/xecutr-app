@@ -28,6 +28,8 @@ export const turnSchema = z.object({
   model: z.string().max(160).nullish(),
   // "plan" asks for a plan and no file writes; "build" (the default) may build.
   mode: z.enum(["plan", "build"]).optional(),
+  // REA switched on for this turn: the model may ask for one inspection.
+  rea: z.boolean().optional(),
   // Pairs this turn with its abort request, so the browser can pause it.
   turnId: z.string().max(64).optional(),
   attachments: z

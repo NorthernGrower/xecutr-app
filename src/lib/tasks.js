@@ -39,3 +39,31 @@ export function timeAgo(iso) {
   const days = Math.round(hours / 24);
   return days === 1 ? "1d ago" : `${days}d ago`;
 }
+
+/**
+ * The numbered steps of a plan-mode reply, so a plan can be loaded straight into
+ * the project's task list instead of being remembered by hand.
+ *
+ * Only lines under a "Roadmap" heading count: a plan's prose is never mistaken
+ * for work, and nothing is created unless the person presses the button.
+ */
+export function roadmapItems(text) {
+  const lines = String(text || "").split("\n");
+  const start = lines.findIndex((line) => /^[\s#>*-]*road\s?map\b/i.test(line));
+  if (start === -1) return [];
+
+  const items = [];
+  for (const line of lines.slice(start + 1)) {
+    const match = /^\s*(?:\d+[.)]|[-*])\s+(.+?)\s*$/.exec(line);
+    if (!match) {
+      // A blank line ends the list; anything else is still part of it.
+      if (items.length && !line.trim()) break;
+      continue;
+    }
+    const title = match[1].replace(/[*`_]/g, "").replace(/\s+/g, " ").trim();
+    if (title.length < 4) continue;
+    items.push(title.slice(0, 140));
+    if (items.length >= 12) break;
+  }
+  return items;
+}
