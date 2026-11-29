@@ -1,9 +1,9 @@
 /**
  * Provider catalogue for the harness. Client-safe constants only.
  *
- * Mirrors the Xecutr gateway's own catalogue (ollama, ovh, google, anthropic,
- * groq, cerebras, zai, openrouter, mistral, llm7, github) so the picker still
- * lists every free model when the gateway is slow or unreachable.
+ * Mirrors the Xecutr gateway's own catalogue (ollama, freellm, ovh, google,
+ * anthropic, groq, cerebras, zai, openrouter, mistral, llm7, github) so the
+ * picker still lists every free model when the gateway is slow or unreachable.
  *
  * User keys never leave the browser except inside a single chat request; this
  * module only reads and writes the local per-device key store.
@@ -48,6 +48,16 @@ export const PROVIDERS = [
       "huihui_ai/qwen3.5-abliterated:9b-OmniCoder",
       "qwen2.5-coder:3b",
     ],
+  },
+  {
+    id: "freellm",
+    label: "FreeLLMAPI (this server)",
+    baseURL: null,
+    defaultModel: "auto",
+    connect: "https://freellmapi.co",
+    free: true,
+    /** The router's own id: it picks between the free tiers it holds. */
+    models: ["auto"],
   },
   {
     id: "openai",

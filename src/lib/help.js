@@ -51,6 +51,7 @@ export const HELP = [
       "A paid key on this server is only spent on heavy turns — a quick question never uses it; GATEWAY_PAID_JOBS=off keeps even those free.",
       "A refusal or an error from a hosted model falls through the chain and lands on the local model.",
       "A provider that answers 429 or “no credit” cools down for ten minutes and moves to the bottom.",
+      "This server also runs FreeLLMAPI, a router that stacks dozens of free tiers behind one endpoint. The chain reaches it as a single provider (its model is “auto”) and it decides which free tier answers.",
       "To pin: tap the model chip, expand a provider, tap a model. The chip then reads “manual · provider · model”.",
       "To go back: pick “use auto” in the picker header, or tap the top auto row.",
       "A saved pick is dropped if that provider or model disappears.",

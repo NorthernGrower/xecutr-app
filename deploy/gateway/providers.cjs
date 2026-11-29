@@ -42,6 +42,14 @@ const MODEL_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,80}$/;
 
 const OLLAMA = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
 
+/**
+ * The FreeLLMAPI router on this machine (the `freellmapi` container). It keeps
+ * dozens of free tiers behind one OpenAI-shaped endpoint and tracks each one's
+ * allowance itself, so this gateway treats it as a single hosted provider and
+ * lets it choose between the tiers.
+ */
+const FREELM = (process.env.FREELLM_URL || 'http://127.0.0.1:3001/v1').replace(/\/+$/, '');
+
 const readEnv = (name) => {
   if (!name) return '';
   const value = process.env[name];
@@ -162,6 +170,17 @@ const PROVIDERS = [
     freeTier: true,
     defaultModel: 'openai/gpt-4.1-mini',
     note: 'Free experimentation tier; a fine-grained token with Models: read.',
+  },
+  {
+    id: 'freellm',
+    name: 'FreeLLMAPI',
+    subtitle: 'Many free tiers · one endpoint',
+    apiBaseUrl: FREELM,
+    environmentVariable: 'FREELLM_KEY',
+    signupUrl: 'https://freellmapi.co',
+    freeTier: true,
+    defaultModel: 'auto',
+    note: 'A router running on this machine: it holds the free tiers and their allowances, and picks between them per request. Needs only its own unified token.',
   },
   {
     id: 'ovh',
@@ -326,6 +345,17 @@ const modelsRequest = (provider, apiKey) => {
         headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
         extract: (payload) => listed(payload, 'your account'),
       };
+    case 'freellm':
+      // FreeLLMAPI is itself a router, so the list it publishes is every model
+      // it knows about — nearly all of them behind a provider key that is not
+      // connected here. Only its own virtual id is worth offering: `auto` picks
+      // the best free tier it can reach right now, which is the whole point of
+      // running it. Its choice is in the reply's X-Routed-Via header.
+      return {
+        url: `${base}/models`,
+        headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
+        extract: () => [{ id: 'auto', label: 'auto · best free tier', note: 'its router decides' }],
+      };
     case 'mistral':
     case 'llm7':
     case 'ovh':
@@ -460,8 +490,9 @@ const SPEED = {
   openrouter: 6,
   zai: 7,
   github: 8,
-  llm7: 9,
-  ovh: 10,
+  freellm: 9,
+  llm7: 10,
+  ovh: 11,
 };
 
 /**
