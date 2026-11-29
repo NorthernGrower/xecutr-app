@@ -71,6 +71,19 @@ export const HELP = [
     ],
   },
   {
+    id: "freetiers",
+    title: "The free-tier router",
+    intro:
+      "This server also runs FreeLLMAPI, a router that stacks dozens of free LLM tiers behind one endpoint, so the chain gets them as a single provider.",
+    steps: [
+      "The chain reaches it as one provider, with the model “auto”, and the router decides which of its free tiers answers. It is the fastest hop: a 6,000-token prompt came back in about two seconds here, where this server's 3B takes about a minute.",
+      "It holds the provider keys and each tier's allowance itself, so adding a free key there — Groq, Google AI, Cerebras, Mistral — gives the chain that tier without a new provider adapter in this app.",
+      "It listens on loopback only (127.0.0.1:3001) because it holds those keys; its dashboard is opened over an SSH tunnel, never at a public address.",
+      "When its free tiers run out it answers 429, the gateway cools it down for ten minutes and the chain moves to OVHcloud, then to this server's models.",
+      "A deployment without its one token simply does not list it, and nothing else changes. /admin shows whether it is ready, cooling down, or not connected.",
+    ],
+  },
+  {
     id: "images",
     title: "Images in the prompt",
     intro: "Paste or attach a picture and the model describes and reasons about it.",

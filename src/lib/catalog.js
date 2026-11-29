@@ -72,3 +72,13 @@ export const modelLabel = (provider, id) =>
   provider?.defaultModelLabel ||
   provider?.defaultModel ||
   "auto";
+
+/**
+ * One provider exactly as the gateway reports it, and null when it is not
+ * connected — so a page can say "not on this deployment" rather than invent a
+ * provider that cannot answer.
+ */
+export function mergeProvider(catalog, id) {
+  const provider = (catalog?.providers || []).find((entry) => entry.id === id);
+  return provider ? normalizeLive(provider) : null;
+}

@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, redirect, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Activity, Check, Copy, Cpu, KeyRound, Rocket, Shield, Users } from "lucide-react";
 import WorkspaceHeader from "@/components/workspace/WorkspaceHeader";
@@ -8,7 +8,7 @@ import { adminTrialUsage } from "@/lib/admin";
 import { BUILD } from "@/lib/build";
 import { CONTEXT_TOKENS } from "@/lib/context";
 import { PUBLISH } from "@/lib/publish";
-import { mergeRouting } from "@/lib/catalog";
+import { mergeProvider, mergeRouting } from "@/lib/catalog";
 import { SITE_KEYS, SITE_KEY_NOTES } from "@/lib/server-keys";
 import { xecutrCatalog, xecutrHealth } from "@/lib/chat";
 
@@ -42,13 +42,22 @@ function AdminPage() {
   const [usageError, setUsageError] = useState(null);
   // What the gateway says decides a route — null until it has answered.
   const [routing, setRouting] = useState(null);
+  // The free-tier router: undefined while reading, null when this deployment
+  // does not list it, otherwise the provider the gateway reported.
+  const [freeTier, setFreeTier] = useState(undefined);
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
     xecutrHealth().then(setHealth).catch(() => setHealth({ ok: false }));
     xecutrCatalog({})
-      .then((catalog) => setRouting(mergeRouting(catalog)))
-      .catch(() => setRouting(null));
+      .then((catalog) => {
+        setRouting(mergeRouting(catalog));
+        setFreeTier(mergeProvider(catalog, "freellm"));
+      })
+      .catch(() => {
+        setRouting(null);
+        setFreeTier(null);
+      });
     adminTrialUsage()
       .then(setUsage)
       .catch((err) => setUsageError(err?.message || "Could not load usage."));
@@ -239,6 +248,40 @@ function AdminPage() {
                 </p>
               </div>
             )}
+
+            <div className="mt-3 space-y-1.5 border-t border-white/10 pt-3 font-body text-[12.5px] leading-relaxed text-[#eef3f8]">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#b0c4de]">
+                free-tier router · FreeLLMAPI
+              </p>
+              {freeTier === undefined ? (
+                <p className="text-muted-foreground">Reading the gateway…</p>
+              ) : freeTier === null ? (
+                <p className="text-muted-foreground">
+                  Not on this deployment: no token, so it is not listed. The chain uses the keyless
+                  OVHcloud tier, then this server's models.
+                </p>
+              ) : freeTier.cooling > 0 ? (
+                <p>
+                  Cooling down for {Math.ceil(freeTier.cooling / 60)} more min after a 429 — the
+                  chain walks past it to OVHcloud, then to this server's models.
+                </p>
+              ) : (
+                <p>
+                  Ready · model{" "}
+                  <span className="font-mono text-[11.5px]">{freeTier.defaultModel || "auto"}</span>{" "}
+                  · the first hosted hop, ahead of OVHcloud
+                </p>
+              )}
+              <p className="text-muted-foreground">
+                A router on this machine over dozens of free tiers: it holds their keys and their
+                allowances and picks between them per request. It listens on loopback, so its
+                dashboard is reached over an SSH tunnel — the commands are under{" "}
+                <Link to="/help" className="underline underline-offset-2">
+                  /help
+                </Link>
+                .
+              </p>
+            </div>
           </Card>
 
           <Card icon={Users} title="anonymous trial usage (per address per day)">
