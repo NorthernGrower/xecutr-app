@@ -25,9 +25,20 @@ Environment:
                        facebook/musicgen-stereo-small — stereo, and the same
                        speed as the mono small it replaces)
   MEDIA_IDLE_UNLOAD  seconds idle before freeing RAM  (default 420)
+  MEDIA_HOSTED_URL   the free-tier router on this box (default
+                       http://127.0.0.1:3001/v1, FreeLLMAPI)
+  FREELLM_KEY        that router's token — read from the gateway's env file
+  MEDIA_IMAGE_HOSTED a model it serves, for stills (default "" — local only;
+                       the keyless one it has is watermarked, so a free
+                       Cloudflare Workers AI key and MEDIA_IMAGE_HOSTED=
+                       @cf/black-forest-labs/flux-1-schnell is the upgrade)
+  MEDIA_VIDEO_HOSTED a model it serves, for clips (default "" — local only;
+                       its catalogue has no video model at all)
+  MEDIA_HOSTED_TIMEOUT  seconds before a hosted request gives up (default 300)
   PORT               listen port                     (default 8090)
 """
 
+import base64
 import gc
 import json
 import os
@@ -36,6 +47,7 @@ import random
 import threading
 import time
 import traceback
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,6 +75,28 @@ ANIMATEDIFF_LORA = os.environ.get("MEDIA_ANIMATEDIFF_LORA", "ByteDance/AnimateDi
 ANIMATEDIFF_WEIGHTS = os.environ.get("MEDIA_ANIMATEDIFF_WEIGHTS", "animatediff_lightning_4step_diffusers.safetensors")
 MODELSCOPE_MODEL = os.environ.get("MEDIA_MODELSCOPE_MODEL", "damo-vilab/text-to-video-ms-1.7b")
 MUSIC_MODEL = os.environ.get("MEDIA_MUSIC_MODEL", "facebook/musicgen-stereo-small")
+
+# --------------------------------------------------------------------------
+# the hosted tier — FreeLLMAPI, the free-tier router on this box
+# --------------------------------------------------------------------------
+# It speaks OpenAI-shaped image and video endpoints. A model named here is tried
+# before the local pipeline, and anything at all going wrong falls back to the
+# local one: a hosted tier out of quota must never fail a job.
+#
+# Empty (the default) means this server generates everything itself. It is not
+# on by default because the only image model it serves without a provider key is
+# watermarked and 512 px — worse than the local 768 px pipeline. With a free
+# Cloudflare Workers AI key in the router, set MEDIA_IMAGE_HOSTED to
+# @cf/black-forest-labs/flux-1-schnell and FLUX takes over.
+#
+# No video model exists in its catalogue at all (checked: 0 video rows, and its
+# endpoint answers 503 "No enabled video providers"), and its audio models are
+# speech, not music — so those stay local until a provider is added.
+HOSTED_API = os.environ.get("MEDIA_HOSTED_URL", "http://127.0.0.1:3001/v1").rstrip("/")
+HOSTED_KEY = os.environ.get("FREELLM_KEY", "").strip()
+IMAGE_HOSTED = os.environ.get("MEDIA_IMAGE_HOSTED", "").strip()
+VIDEO_HOSTED = os.environ.get("MEDIA_VIDEO_HOSTED", "").strip()
+HOSTED_TIMEOUT = int(os.environ.get("MEDIA_HOSTED_TIMEOUT", "300"))
 
 LIMITS = {
     "image": {"size": (256, 1024), "steps": (1, 8)},
@@ -236,10 +270,40 @@ def with_no_marks(prompt):
     return f"{text}, {IMAGE_SUFFIX}"
 
 
+def hosted_media(kind, payload):
+    """One request to the router's media endpoint, and the bytes it returns.
+
+    It answers {data: [{b64_json}]} or a url to fetch, depending on which
+    provider answered, so both are accepted. Anything else raises, and the
+    caller generates locally instead.
+    """
+    if not HOSTED_KEY:
+        raise RuntimeError("no FREELLM_KEY on this container")
+
+    request = urllib.request.Request(
+        f"{HOSTED_API}/{kind}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"content-type": "application/json", "authorization": f"Bearer {HOSTED_KEY}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=HOSTED_TIMEOUT) as response:
+        answer = json.loads(response.read().decode("utf-8"))
+
+    rows = answer.get("data") if isinstance(answer.get("data"), list) else []
+    first = rows[0] if rows and isinstance(rows[0], dict) else {}
+    encoded = answer.get("b64_json") or first.get("b64_json")
+    if encoded:
+        return base64.b64decode(encoded)
+    link = answer.get("url") or first.get("url")
+    if link:
+        with urllib.request.urlopen(link, timeout=HOSTED_TIMEOUT) as response:
+            return response.read()
+    raise RuntimeError(f"answered without a file: {str(answer)[:160]}")
+
+
 def run_image(job):
     import torch
 
-    pipe = pipe_for("image")
     steps = int(job["params"].get("steps") or IMAGE_STEPS)
     size = int(job["params"].get("size") or 768)
     width = int(job["params"].get("width") or size)
@@ -247,6 +311,30 @@ def run_image(job):
     seed = int(job["params"].get("seed") if job["params"].get("seed") is not None else random.randrange(1, 2**31))
     job["seed"] = seed
 
+    # The hosted tier is tried first, so the local model is not pulled into RAM
+    # for a still it would never have painted. Any failure falls through.
+    if IMAGE_HOSTED:
+        try:
+            job["progress"] = 0.2
+            blob = hosted_media(
+                "images/generations",
+                {
+                    "model": IMAGE_HOSTED,
+                    "prompt": with_no_marks(job["prompt"]),
+                    "size": f"{width}x{height}",
+                    "n": 1,
+                },
+            )
+            name = f"{job['id']}.jpg"
+            (DATA / name).write_bytes(blob)
+            job["file"] = name
+            job["progress"] = 0.97
+            log(f"image {job['id']} came from the hosted tier ({IMAGE_HOSTED}, {len(blob)} bytes)")
+            return
+        except Exception as err:  # noqa: BLE001 — the local pipeline answers instead
+            log(f"hosted image failed ({type(err).__name__}: {err}) — painting it locally")
+
+    pipe = pipe_for("image")
     generator = torch.Generator("cpu").manual_seed(seed)
     result = pipe(
         prompt=with_no_marks(job["prompt"]),
@@ -268,7 +356,6 @@ def run_video(job):
     import torch
     from diffusers.utils import export_to_video
 
-    pipe = pipe_for("video")
     steps = int(job["params"].get("steps") or 4)
     size = int(job["params"].get("size") or 512)
     frames = int(job["params"].get("frames") or 16)
@@ -276,6 +363,30 @@ def run_video(job):
     seed = int(job["params"].get("seed") if job["params"].get("seed") is not None else random.randrange(1, 2**31))
     job["seed"] = seed
 
+    # Same order as the stills: a hosted clip first when one is configured,
+    # then the local AnimateDiff pipeline. Its catalogue has no video model
+    # today, so this is inert until a provider is added to the router.
+    if VIDEO_HOSTED:
+        try:
+            job["progress"] = 0.15
+            blob = hosted_media(
+                "videos/generations",
+                {
+                    "model": VIDEO_HOSTED,
+                    "prompt": job["prompt"],
+                    "seconds": max(1, round(frames / fps)),
+                },
+            )
+            name = f"{job['id']}.mp4"
+            (DATA / name).write_bytes(blob)
+            job["file"] = name
+            job["progress"] = 0.97
+            log(f"video {job['id']} came from the hosted tier ({VIDEO_HOSTED}, {len(blob)} bytes)")
+            return
+        except Exception as err:  # noqa: BLE001 — the local pipeline answers instead
+            log(f"hosted video failed ({type(err).__name__}: {err}) — rendering it locally")
+
+    pipe = pipe_for("video")
     generator = torch.Generator("cpu").manual_seed(seed)
     result = pipe(
         prompt=job["prompt"],
@@ -596,6 +707,9 @@ class Handler(BaseHTTPRequestHandler):
                     "image_suffix": IMAGE_SUFFIX,
                     "video_model": VIDEO_MODEL if VIDEO_MODEL == "modelscope" else f"AnimateDiff-Lightning/{ANIMATEDIFF_BASE}",
                     "music_model": MUSIC_MODEL,
+                    "image_hosted": IMAGE_HOSTED or "off — this server paints it",
+                    "video_hosted": VIDEO_HOSTED or "off — this server renders it",
+                    "hosted_router": HOSTED_API if HOSTED_KEY else "no key",
                     "loaded": [k for k, v in PIPES.items() if v is not None],
                     "busy": RUNNING.is_set(),
                     "queued": QUEUE.qsize(),

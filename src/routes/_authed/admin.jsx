@@ -281,6 +281,12 @@ function AdminPage() {
                 </Link>
                 .
               </p>
+              <p className="text-muted-foreground">
+                Text only so far. Its stills are watermarked and 512 px without a provider key — worse
+                than this server's own 768 px pipeline — and its catalogue has no video model at all,
+                so media is still generated here. A free Cloudflare Workers AI key in the router is
+                what would put FLUX on the stills.
+              </p>
             </div>
           </Card>
 
