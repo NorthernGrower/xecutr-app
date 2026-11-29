@@ -30,7 +30,9 @@ const run = (command, args, timeout) =>
         timeout,
         maxBuffer: 96 * 1024 * 1024,
         // `rea` keeps its config under $HOME; the container starts without one.
-        env: { ...process.env, HOME: process.env.HOME || '/root' },
+        // GIT_TERMINAL_PROMPT=0 turns "private or missing" into an error rather
+        // than a clone that waits for a username nobody will type.
+        env: { ...process.env, HOME: process.env.HOME || '/root', GIT_TERMINAL_PROMPT: '0' },
       },
       (error, stdout, stderr) =>
         resolve({ error, stdout: String(stdout || ''), stderr: String(stderr || '') }),
@@ -82,10 +84,15 @@ async function inspect(rawTarget) {
       CLONE_MS,
     );
     if (clone.error) {
+      const detail = firstLine(clone.stderr || clone.error.message, 'git failed');
+      // GitHub answers a private or missing repository with a credential prompt.
+      const missing = /could not read username|authentication failed|repository not found|terminal prompts disabled/i.test(detail);
       return {
         ok: false,
         target,
-        error: `Could not clone it: ${firstLine(clone.stderr || clone.error.message, 'git failed')}`,
+        error: missing
+          ? `${target} is private, or no such public repository exists.`
+          : `Could not clone it: ${detail}`,
       };
     }
 
