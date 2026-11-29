@@ -166,7 +166,8 @@ function ConnectionsPage() {
         <GatewayStatus />
 
         <div className="mt-8 space-y-3">
-          {PROVIDERS.map((provider) => (
+          {/* A provider that runs on the server asks nobody for a key. */}
+          {PROVIDERS.filter((provider) => !provider.serverOnly).map((provider) => (
             <ProviderRow key={provider.id} provider={provider} />
           ))}
         </div>

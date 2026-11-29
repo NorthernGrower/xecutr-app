@@ -56,6 +56,11 @@ export const PROVIDERS = [
     defaultModel: "auto",
     connect: "https://freellmapi.co",
     free: true,
+    /**
+     * It runs on this server and holds the provider keys itself, so a member
+     * never pastes one: /connections leaves it out, the picker does not.
+     */
+    serverOnly: true,
     /** The router's own id: it picks between the free tiers it holds. */
     models: ["auto"],
   },
