@@ -53,6 +53,7 @@ export const HELP = [
       "A provider that answers 429 or “no credit” cools down for ten minutes and moves to the bottom.",
       "This server also runs FreeLLMAPI, a router that stacks dozens of free tiers behind one endpoint. The chain reaches it as a single provider (its model is “auto”) and it decides which free tier answers.",
       "To pin: tap the model chip, expand a provider, tap a model. The chip then reads “manual · provider · model”.",
+      "The home page has the same chip under the prompt: a model picked there is the one the new project's first turn uses, and it opens with that choice.",
       "To go back: pick “use auto” in the picker header, or tap the top auto row.",
       "A saved pick is dropped if that provider or model disappears.",
       "Pasted images prefer a vision-capable model; a text-only pin is swapped for one that can see, and the strip says so.",

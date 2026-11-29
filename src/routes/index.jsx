@@ -10,6 +10,10 @@ import ProjectRail from "@/components/workspace/ProjectRail";
 import { ProjectCard } from "@/components/workspace/ProjectCard";
 import ImportRepoDialog from "@/components/projects/ImportRepoDialog";
 import Panel from "@/components/workspace/Panel";
+import ModelPicker from "@/components/workspace/ModelPicker";
+import { xecutrCatalog } from "@/lib/chat";
+import { mergeCatalog } from "@/lib/catalog";
+import { readKeys, saveSettings } from "@/lib/providers";
 import { useAuth } from "@/lib/AuthContext";
 import { carryTrialIntoProject } from "@/lib/carryover";
 import { projectNameFrom, readTrial } from "@/lib/trial";
@@ -36,6 +40,12 @@ function WorkspaceEntry() {
   const [projects, setProjects] = useState([]);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState("build");
+  // Auto is what a new project starts on: the best model the deployment can
+  // reach. A pick here only decides the model this project's first turn uses,
+  // and the project keeps it until it is changed in its own picker.
+  const [choice, setChoice] = useState({ providerId: "", model: "" });
+  const [providers, setProviders] = useState([]);
+  const [catalogBusy, setCatalogBusy] = useState(false);
   const [trialMessages, setTrialMessages] = useState([]);
   const [importOpen, setImportOpen] = useState(false);
   const bootRef = useRef(false);
@@ -44,6 +54,28 @@ function WorkspaceEntry() {
     const rows = await base44.entities.Project.filter({}, "-updated_date", 40);
     setProjects(rows || []);
   }, []);
+
+  /**
+   * The picker's list is the gateway's own catalogue, so it offers exactly the
+   * models that can answer now — a model that was retired in the last five
+   * minutes is gone from it rather than failing the first turn.
+   */
+  const loadCatalog = useCallback(async () => {
+    setCatalogBusy(true);
+    try {
+      const catalog = await xecutrCatalog({ data: { keys: readKeys() } });
+      setProviders(mergeCatalog(catalog));
+    } catch {
+      setProviders([]);
+    } finally {
+      setCatalogBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    loadCatalog();
+  }, [user, loadCatalog]);
 
   useEffect(() => {
     const stored = readTrial();
@@ -88,6 +120,9 @@ function WorkspaceEntry() {
         role: "user",
         content: text,
       });
+      // The project opens with the model picked here, so its first turn is not
+      // answered by a different model than the one chosen above the prompt.
+      saveSettings(project.id, choice);
       navigate({
         to: "/projects/$projectId",
         params: { projectId: project.id },
@@ -154,9 +189,18 @@ function WorkspaceEntry() {
                 onModeChange={setMode}
                 placeholder="e.g. build a Python CLI that renames photos by capture date"
                 footer={
-                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
-                    auto · fastest hosted first
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ModelPicker
+                      providers={providers}
+                      value={choice}
+                      onChange={setChoice}
+                      onRefresh={loadCatalog}
+                      busy={catalogBusy}
+                    />
+                    <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
+                      {choice.providerId ? "this project starts on it" : "auto · best available"}
+                    </span>
+                  </div>
                 }
               />
 
