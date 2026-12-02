@@ -208,6 +208,61 @@ const PROVIDERS = [
     note: 'Keyless open-weight models in the EU; 2 requests/minute per model.',
   },
   {
+    id: 'sambanova',
+    name: 'SambaNova',
+    subtitle: 'Open models · free tier',
+    apiBaseUrl: 'https://api.sambanova.ai/v1',
+    environmentVariable: 'SAMBANOVA_API_KEY',
+    signupUrl: 'https://cloud.sambanova.ai/apis',
+    freeTier: true,
+    defaultModel: '',
+    note: 'Free tier with a fast hosted endpoint; a key on its cloud console, no card.',
+  },
+  {
+    id: 'nebius',
+    name: 'Nebius AI Studio',
+    subtitle: 'Open models · free credits',
+    apiBaseUrl: 'https://api.studio.nebius.ai/v1',
+    environmentVariable: 'NEBIUS_API_KEY',
+    signupUrl: 'https://studio.nebius.ai/settings/api-keys',
+    freeTier: true,
+    defaultModel: '',
+    note: 'Free credits on signup, no card; OpenAI-shaped, so the list comes from its own /models.',
+  },
+  {
+    id: 'chutes',
+    name: 'Chutes',
+    subtitle: 'Open models · free credits',
+    apiBaseUrl: 'https://llm.chutes.ai/v1',
+    environmentVariable: 'CHUTES_API_KEY',
+    signupUrl: 'https://chutes.ai/app/api-keys',
+    freeTier: true,
+    defaultModel: '',
+    note: 'Free credits on signup for hosted open-weight models; a Bittensor subnet, so capacity moves.',
+  },
+  {
+    id: 'featherless',
+    name: 'Featherless',
+    subtitle: 'Hugging Face models · free tier',
+    apiBaseUrl: 'https://api.featherless.ai/v1',
+    environmentVariable: 'FEATHERLESS_API_KEY',
+    signupUrl: 'https://featherless.ai/account/api-keys',
+    freeTier: true,
+    defaultModel: '',
+    note: 'Free tier over Hugging Face checkpoints; a slow shared queue, so it sits low in the chain.',
+  },
+  {
+    id: 'airforce',
+    name: 'Airforce',
+    subtitle: 'Open models · free key',
+    apiBaseUrl: 'https://api.airforce/v1',
+    environmentVariable: 'AIRFORCE_API_KEY',
+    signupUrl: 'https://api.airforce/',
+    freeTier: true,
+    defaultModel: '',
+    note: 'A small free gateway: answered "Missing Authorization" to an unkeyed probe, so it needs its key before it is listed.',
+  },
+  {
     id: 'anthropic',
     name: 'Anthropic',
     subtitle: 'Claude · paid API key',
@@ -399,6 +454,18 @@ const modelsRequest = (provider, apiKey) => {
             .filter((model) => typeof model?.id === 'string' && model.tier === 'turbo')
             .map((model) => ({ id: model.id, label: model.id, note: 'turbo tier · free' })),
       };
+    case 'airforce':
+    case 'chutes':
+    case 'featherless':
+    case 'nebius':
+    case 'sambanova':
+      // Keyed free tiers over the same OpenAI listing shape: each offers only
+      // what its own key can reach, and nothing is listed without it.
+      return {
+        url: `${base}/models`,
+        headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
+        extract: (payload) => listed(payload, 'your account'),
+      };
     case 'mistral':
     case 'ovh':
     case 'zai':
@@ -532,8 +599,13 @@ const SPEED = {
   openrouter: 6,
   zai: 7,
   github: 8,
+  sambanova: 3.5,
+  nebius: 5.5,
+  chutes: 6.5,
   freellm: 9,
+  featherless: 9.5,
   pollinations: 10,
+  airforce: 10.5,
   llm7: 11,
   ovh: 12,
 };

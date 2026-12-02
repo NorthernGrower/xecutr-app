@@ -96,6 +96,7 @@ export const HELP = [
       "When a free tier runs out it answers 429, the gateway cools it down for ten minutes and the chain moves on. /admin lists every provider in chain order with whether it is keyless or cooling.",
       "The fastest free tiers take a key each, no card: Groq (about 30 requests a minute), Google AI and Cerebras. Add one from /admin's “provider keys” card, which copies the one-line command — it recreates the gateway container, because its environment is fixed when the container is created.",
       "A provider that will not let you sign up is usually refusing this server's address: open its site in Safari on your phone over cellular data, create the key there, and it works the same here. GitHub Models needs no new account at all — a fine-grained token on the GitHub sign-in you already have, with Models: read.",
+      "Other free keys worth taking, all real endpoints and none needing a card: SambaNova, Nebius, Chutes, Featherless and Airforce. Each is a card in /admin's “provider keys”, and the chain only lists it once its key is on the server.",
       "The commands to list the known tiers, probe a keyless one and add a key are in the server note scratchpad/find-free-models.txt.",
     ],
   },
