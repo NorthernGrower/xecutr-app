@@ -94,7 +94,8 @@ export const HELP = [
       "Pollinations needs no key and no account: one model, GPT-6 Luna on Azure. The anonymous tier counts per address, which is why it is a fallback rather than the first choice.",
       "It listens on loopback only (127.0.0.1:3001) because it holds those keys; its dashboard is opened over an SSH tunnel, never at a public address.",
       "When a free tier runs out it answers 429, the gateway cools it down for ten minutes and the chain moves on. /admin lists every provider in chain order with whether it is keyless or cooling.",
-      "The fastest free tiers take a key each, no card: Groq, Google AI and Cerebras. The commands to list the known tiers, probe a keyless one and add a key are in the server note scratchpad/find-free-models.txt.",
+      "The fastest free tiers take a key each, no card: Groq (about 30 requests a minute), Google AI and Cerebras. Add one from /admin's “provider keys” card, which copies the one-line command — it recreates the gateway container, because its environment is fixed when the container is created.",
+      "The commands to list the known tiers, probe a keyless one and add a key are in the server note scratchpad/find-free-models.txt.",
     ],
   },
   {

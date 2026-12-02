@@ -3,4 +3,4 @@
  * copy can be checked at a glance: open /admin, read "app build", and know
  * whether the deployment has caught up with the repository.
  */
-export const BUILD = "2026-11-17 · free tiers in chain order, Pollinations added";
+export const BUILD = "2026-11-17 · provider keys replace, and the chain order is listed";

@@ -35,8 +35,14 @@ const RESTART = [
   "xecutr >/dev/null",
 ].join(" ");
 
+/**
+ * The copy-ready line. It replaces that provider's own line rather than adding a
+ * second one, then recreates the gateway — its environment is fixed when the
+ * container is created, so `docker restart` would not read the new variable.
+ */
 const commandFor = (environmentVariable, placeholder) =>
   "touch /root/.xecutr-providers.env && chmod 600 /root/.xecutr-providers.env && " +
+  `sed -i '/^${environmentVariable}=/d' /root/.xecutr-providers.env && ` +
   `printf '${environmentVariable}=%s\\n' '${placeholder}' >> /root/.xecutr-providers.env && ` +
   RESTART;
 
@@ -46,8 +52,8 @@ export const SITE_KEYS = [
     provider: "Groq",
     environmentVariable: "GROQ_API_KEY",
     signupUrl: "https://console.groq.com/keys",
-    note: "Free tier, and the quickest hosted option: adding this key puts Groq ahead of OVHcloud in the chain.",
-    command: commandFor("GROQ_API_KEY", "PASTE_KEY_HERE"),
+    note: "Free tier, about 30 requests a minute — the fastest keyed tier. Adding this key puts Groq ahead of FreeLLMAPI, Pollinations and OVHcloud in the chain.",
+    command: commandFor("GROQ_API_KEY", "gsk_PASTE_KEY_HERE"),
   },
   {
     id: "openai",
@@ -65,8 +71,9 @@ export const SITE_KEYS = [
 export const SITE_KEY = SITE_KEYS[0];
 
 export const SITE_KEY_NOTES = [
-  "The command appends, so other keys already in that file are kept.",
+  "The command appends, so other keys already in that file are kept; re-running one replaces that provider's own line.",
   "A shared key's allowance belongs to the whole key — every visitor spends from it. When it runs out the gateway cools that provider down for ten minutes and the chain moves on.",
   "Nothing is exposed to browsers: keys stay in a root-only file and reach the gateway as environment variables.",
   "A member's own key under Connections is still used first for that member's turns.",
+  "/admin lists every provider in the order the chain tries them, so a key that landed shows up first.",
 ];
