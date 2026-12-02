@@ -48,6 +48,14 @@ const commandFor = (environmentVariable, placeholder) =>
 
 export const SITE_KEYS = [
   {
+    id: "github",
+    provider: "GitHub Models",
+    environmentVariable: "GITHUB_MODELS_TOKEN",
+    signupUrl: "https://github.com/settings/personal-access-tokens/new",
+    note: "No new account: it uses the GitHub sign-in you already have. Create a fine-grained token with Models: read. Free tier, and it sees pasted images.",
+    command: commandFor("GITHUB_MODELS_TOKEN", "github_pat_PASTE_TOKEN_HERE"),
+  },
+  {
     id: "groq",
     provider: "Groq",
     environmentVariable: "GROQ_API_KEY",
