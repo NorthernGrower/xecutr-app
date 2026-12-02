@@ -633,10 +633,17 @@ function candidates({ providerId, model, clientKeys, catalogue, hasImages = fals
       const blind = hasImages && !VISION_MODEL.test(chosen.id);
       const vision = blind ? visionModel(provider.models) : null;
       const picked = vision || chosen;
-      return [
-        route(provider, picked, blind && vision ? 'vision for the image' : 'pinned by you'),
-        ...localChain(hasImages, picked.id),
-      ];
+      // A pinned provider that is cooling has just answered 429 or 402: the turn
+      // still tries it, because the person asked for it by name, but the strip
+      // says why the answer that follows came from somewhere else.
+      const cooling = Number(provider.cooling) || 0;
+      const why =
+        blind && vision
+          ? 'vision for the image'
+          : cooling > 0
+            ? `pinned · rate-limited (${Math.ceil(cooling / 60)} min)`
+            : 'pinned by you';
+      return [route(provider, picked, why), ...localChain(hasImages, picked.id)];
     }
   }
 
