@@ -152,13 +152,14 @@ const PROVIDERS = [
   {
     id: 'llm7',
     name: 'LLM7.io',
-    subtitle: 'Open gateway · free token',
+    subtitle: 'Open gateway · no key needed',
     apiBaseUrl: 'https://api.llm7.io/v1',
     environmentVariable: 'LLM7_API_KEY',
     signupUrl: 'https://token.llm7.io',
     freeTier: true,
+    keyless: true,
     defaultModel: 'gpt-oss:20b',
-    note: 'Needs a free token; 60 requests/minute.',
+    note: 'Keyless: gpt-oss:20b answered in 0.9 s with no token at all, about one request a second. A free token raises that limit.',
   },
   {
     id: 'github',
