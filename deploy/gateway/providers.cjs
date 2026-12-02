@@ -384,8 +384,26 @@ const modelsRequest = (provider, apiKey) => {
               note: `${model.tier || 'anonymous'} tier${model.tools ? ' · tools' : ''}`,
             })),
       };
-    case 'mistral':
     case 'llm7':
+      // Its catalogue marks the paid models with `usage_based_only`, and a
+      // keyless call to one of those fails — the first pinned turn picked a
+      // paid Claude and fell straight through to this server. Only the free
+      // models are offered, so the picker cannot choose one that needs money.
+      return {
+        url: `${base}/models`,
+        headers: apiKey
+          ? { accept: 'application/json', authorization: `Bearer ${apiKey}` }
+          : { accept: 'application/json' },
+        extract: (payload) =>
+          (Array.isArray(payload?.data) ? payload.data : [])
+            .filter((model) => typeof model?.id === 'string' && !model.usage_based_only)
+            .map((model) => ({
+              id: model.id,
+              label: model.id,
+              note: model.tier ? `${model.tier} tier · free` : 'free tier',
+            })),
+      };
+    case 'mistral':
     case 'ovh':
     case 'zai':
       return {
