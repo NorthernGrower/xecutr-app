@@ -385,10 +385,10 @@ const modelsRequest = (provider, apiKey) => {
             })),
       };
     case 'llm7':
-      // Its catalogue marks the paid models with `usage_based_only`, and a
-      // keyless call to one of those fails — the first pinned turn picked a
-      // paid Claude and fell straight through to this server. Only the free
-      // models are offered, so the picker cannot choose one that needs money.
+      // Its catalogue marks the models a keyless call can use with tier
+      // "turbo" — three of them. The "pro" ones answer 402 whatever
+      // `usage_based_only` says, and a pinned turn to one of those fell
+      // straight through to this server. Only the turbo models are offered.
       return {
         url: `${base}/models`,
         headers: apiKey
@@ -396,12 +396,8 @@ const modelsRequest = (provider, apiKey) => {
           : { accept: 'application/json' },
         extract: (payload) =>
           (Array.isArray(payload?.data) ? payload.data : [])
-            .filter((model) => typeof model?.id === 'string' && !model.usage_based_only)
-            .map((model) => ({
-              id: model.id,
-              label: model.id,
-              note: model.tier ? `${model.tier} tier · free` : 'free tier',
-            })),
+            .filter((model) => typeof model?.id === 'string' && model.tier === 'turbo')
+            .map((model) => ({ id: model.id, label: model.id, note: 'turbo tier · free' })),
       };
     case 'mistral':
     case 'ovh':
