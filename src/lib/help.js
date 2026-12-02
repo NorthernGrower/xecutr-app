@@ -89,11 +89,12 @@ export const HELP = [
     intro:
       "This server also runs FreeLLMAPI, a router that stacks dozens of free LLM tiers behind one endpoint, so the chain gets them as a single provider.",
     steps: [
-      "The chain reaches it as one provider, with the model “auto”, and the router decides which of its free tiers answers. It is the fastest hop: a 6,000-token prompt came back in about two seconds here, where this server's 3B takes about a minute.",
-      "It holds the provider keys and each tier's allowance itself, so adding a free key there — Groq, Google AI, Cerebras, Mistral — gives the chain that tier without a new provider adapter in this app.",
+      "The chain tries them in this order: FreeLLMAPI (a router over dozens of free tiers, ~2 s), Pollinations (keyless and anonymous, ~4 s), OVHcloud's keyless models (2 requests a minute per model), then this server's 3B and 9B.",
+      "The chain reaches it as one provider, with the model “auto”, and the router decides which of its free tiers answers. It holds the provider keys and each tier's allowance itself, so adding a free key there — Groq, Google AI, Cerebras, Mistral — gives the chain that tier without a new provider adapter in this app.",
+      "Pollinations needs no key and no account: one model, GPT-6 Luna on Azure. The anonymous tier counts per address, which is why it is a fallback rather than the first choice.",
       "It listens on loopback only (127.0.0.1:3001) because it holds those keys; its dashboard is opened over an SSH tunnel, never at a public address.",
-      "When its free tiers run out it answers 429, the gateway cools it down for ten minutes and the chain moves to OVHcloud, then to this server's models.",
-      "A deployment without its one token simply does not list it, and nothing else changes. /admin shows whether it is ready, cooling down, or not connected.",
+      "When a free tier runs out it answers 429, the gateway cools it down for ten minutes and the chain moves on. /admin lists every provider in chain order with whether it is keyless or cooling.",
+      "The fastest free tiers take a key each, no card: Groq, Google AI and Cerebras. The commands to list the known tiers, probe a keyless one and add a key are in the server note scratchpad/find-free-models.txt.",
     ],
   },
   {

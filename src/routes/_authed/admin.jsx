@@ -8,7 +8,7 @@ import { adminTrialUsage } from "@/lib/admin";
 import { BUILD } from "@/lib/build";
 import { CONTEXT_TOKENS } from "@/lib/context";
 import { PUBLISH } from "@/lib/publish";
-import { mergeProvider, mergeRouting } from "@/lib/catalog";
+import { mergeCatalog, mergeRouting } from "@/lib/catalog";
 import { SITE_KEYS, SITE_KEY_NOTES } from "@/lib/server-keys";
 import { xecutrCatalog, xecutrHealth } from "@/lib/chat";
 
@@ -42,9 +42,9 @@ function AdminPage() {
   const [usageError, setUsageError] = useState(null);
   // What the gateway says decides a route — null until it has answered.
   const [routing, setRouting] = useState(null);
-  // The free-tier router: undefined while reading, null when this deployment
-  // does not list it, otherwise the provider the gateway reported.
-  const [freeTier, setFreeTier] = useState(undefined);
+  // Every provider the gateway can reach right now, in the order the chain
+  // tries them — undefined while reading, empty when nothing answered.
+  const [chain, setChain] = useState(undefined);
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
@@ -52,11 +52,11 @@ function AdminPage() {
     xecutrCatalog({})
       .then((catalog) => {
         setRouting(mergeRouting(catalog));
-        setFreeTier(mergeProvider(catalog, "freellm"));
+        setChain(mergeCatalog(catalog));
       })
       .catch(() => {
         setRouting(null);
-        setFreeTier(null);
+        setChain([]);
       });
     adminTrialUsage()
       .then(setUsage)
@@ -251,41 +251,36 @@ function AdminPage() {
 
             <div className="mt-3 space-y-1.5 border-t border-white/10 pt-3 font-body text-[12.5px] leading-relaxed text-[#eef3f8]">
               <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#b0c4de]">
-                free-tier router · FreeLLMAPI
+                free tiers · the order the chain tries them
               </p>
-              {freeTier === undefined ? (
+              {chain === undefined ? (
                 <p className="text-muted-foreground">Reading the gateway…</p>
-              ) : freeTier === null ? (
+              ) : chain.length === 0 ? (
                 <p className="text-muted-foreground">
-                  Not on this deployment: no token, so it is not listed. The chain uses the keyless
-                  OVHcloud tier, then this server's models.
-                </p>
-              ) : freeTier.cooling > 0 ? (
-                <p>
-                  Cooling down for {Math.ceil(freeTier.cooling / 60)} more min after a 429 — the
-                  chain walks past it to OVHcloud, then to this server's models.
+                  No provider answered the catalogue. Add a key, or pull a model on this server.
                 </p>
               ) : (
-                <p>
-                  Ready · model{" "}
-                  <span className="font-mono text-[11.5px]">{freeTier.defaultModel || "auto"}</span>{" "}
-                  · the first hosted hop, ahead of OVHcloud
-                </p>
+                <ol className="space-y-1">
+                  {chain.map((provider, index) => (
+                    <li key={provider.id} className="flex items-baseline gap-2">
+                      <span className="w-3 shrink-0 font-mono text-[10px] text-muted-foreground">
+                        {index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{provider.label}</span>
+                      <span className="shrink-0 font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+                        {provider.keyless ? "keyless" : "key"}
+                        {provider.cooling > 0 ? ` · ${Math.ceil(provider.cooling / 60)}m` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
               )}
               <p className="text-muted-foreground">
-                A router on this machine over dozens of free tiers: it holds their keys and their
-                allowances and picks between them per request. It listens on loopback, so its
-                dashboard is reached over an SSH tunnel — the commands are under{" "}
-                <Link to="/help" className="underline underline-offset-2">
-                  /help
-                </Link>
-                .
-              </p>
-              <p className="text-muted-foreground">
-                Text only so far. Its stills are watermarked and 512 px without a provider key — worse
-                than this server's own 768 px pipeline — and its catalogue has no video model at all,
-                so media is still generated here. A free Cloudflare Workers AI key in the router is
-                what would put FLUX on the stills.
+                Two are keyless: Pollinations (one model, a few seconds) and OVHcloud's open models
+                (2 requests a minute per model). A free key — Groq, Google AI, Cerebras — sits ahead
+                of both, and FreeLLMAPI holds every tier added to it behind one “auto” model. The
+                commands to list the known tiers, probe a keyless one and add a key are in the server
+                note <span className="font-mono text-[11px]">scratchpad/find-free-models.txt</span>.
               </p>
             </div>
           </Card>
