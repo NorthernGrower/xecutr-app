@@ -183,6 +183,18 @@ const PROVIDERS = [
     note: 'A router running on this machine: it holds the free tiers and their allowances, and picks between them per request. Needs only its own unified token.',
   },
   {
+    id: 'pollinations',
+    name: 'Pollinations',
+    subtitle: 'Text gateway · no key, no signup',
+    apiBaseUrl: 'https://text.pollinations.ai/openai',
+    environmentVariable: '',
+    signupUrl: 'https://pollinations.ai',
+    freeTier: true,
+    keyless: true,
+    defaultModel: 'openai-fast',
+    note: 'Keyless and anonymous: GPT-6 Luna on Azure, a few seconds a request. The anonymous tier counts per address, so it is a fallback rather than a first choice.',
+  },
+  {
     id: 'ovh',
     name: 'OVHcloud AI',
     subtitle: 'Open models · no key, no signup',
@@ -356,6 +368,21 @@ const modelsRequest = (provider, apiKey) => {
         headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
         extract: () => [{ id: 'auto', label: 'auto · best free tier', note: 'its router decides' }],
       };
+    case 'pollinations':
+      // Its OpenAI-compatible base is /openai; the model list sits at the root
+      // of the same host, and needs no key at all.
+      return {
+        url: 'https://text.pollinations.ai/models',
+        headers: { accept: 'application/json' },
+        extract: (payload) =>
+          (Array.isArray(payload) ? payload : [])
+            .filter((model) => typeof model?.name === 'string')
+            .map((model) => ({
+              id: model.name,
+              label: model.description || model.name,
+              note: `${model.tier || 'anonymous'} tier${model.tools ? ' · tools' : ''}`,
+            })),
+      };
     case 'mistral':
     case 'llm7':
     case 'ovh':
@@ -491,8 +518,9 @@ const SPEED = {
   zai: 7,
   github: 8,
   freellm: 9,
-  llm7: 10,
-  ovh: 11,
+  pollinations: 10,
+  llm7: 11,
+  ovh: 12,
 };
 
 /**
