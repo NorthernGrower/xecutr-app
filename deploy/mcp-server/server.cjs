@@ -114,18 +114,27 @@ const datasets = () => {
 
 const labelled = (rows) =>
   rows
-    .map((row) => `${row.symbol} ${row.timeframe} — ${row.rows} candles, ${row.bytes} bytes, ${row.from}..${row.to}`)
+    .map(
+      (row) =>
+        // The files are named XBTUSD, ETHUSD…; a bare XBT is what reads best.
+        `${row.symbol.replace(/USD$/, '')} ${row.timeframe} — ${row.rows} candles, ${row.bytes} bytes, ${row.from}..${row.to}`,
+    )
     .join('\n');
 
 /**
  * Candles for one symbol and timeframe, oldest first, as CSV with the header
  * ts,o,h,l,c,v. `limit` keeps the most recent rows in the window, so asking for
  * the latest few hundred candles never drags a whole file into the reply.
+ *
+ * "XBT" matches XBTUSD — the bare name and the file's own name both work, and
+ * a name that matches nothing says what is on the server instead of guessing.
  */
 const readPrices = (args = {}) => {
   const symbol = String(args.symbol || '').toUpperCase();
   const timeframe = String(args.timeframe || '').toLowerCase();
-  const match = datasets().find((set) => set.symbol === symbol && set.timeframe === timeframe);
+  const match = datasets().find(
+    (set) => set.timeframe === timeframe && (set.symbol === symbol || set.symbol === `${symbol}USD`),
+  );
   if (!match) {
     return text(`No candles for ${symbol || '?'} ${timeframe || '?'}. Available:\n${labelled(datasets())}`, true);
   }
