@@ -1,10 +1,13 @@
 [Unit]
-Description=Xecutr MCP shell bridge (runs commands on the host)
+Description=Xecutr MCP bridge (owner: shell; brother: price data + his space)
 After=network.target
 
 [Service]
-# The token lives in /root/.mcp-token (created with: openssl rand -hex 24 > /root/.mcp-token)
-ExecStart=/bin/sh -c 'MCP_TOKEN=$(cat /root/.mcp-token) node /root/xecutr-app/deploy/mcp-server/server.cjs'
+# Both tokens live in root-only files:
+#   openssl rand -hex 24 > /root/.mcp-token           (the owner's; a root shell)
+#   openssl rand -hex 24 > /root/.mcp-brother-token    (his; data + his space only)
+# The brother's scope is decided by that token, so the same port serves both.
+ExecStart=/bin/sh -c 'MCP_TOKEN=$(cat /root/.mcp-token) MCP_BROTHER_TOKEN=$(cat /root/.mcp-brother-token 2>/dev/null) node /root/xecutr-app/deploy/mcp-server/server.cjs'
 Restart=always
 RestartSec=5
 

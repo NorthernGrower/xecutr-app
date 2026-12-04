@@ -1,33 +1,47 @@
 'use strict';
 
 /**
- * A minimal MCP server (Streamable HTTP transport) that runs shell commands on
- * this machine — the "full shell" bridge for the FreeMilk assistant.
+ * A minimal MCP server (Streamable HTTP) with two scopes, decided by the token:
  *
- *   - POST /mcp   JSON-RPC: initialize, tools/list, tools/call (run_command)
+ *   owner    Authorization: <MCP_TOKEN>          run_command (a root shell)
+ *   brother  Authorization: <MCP_BROTHER_TOKEN>  price data, and a workspace
+ *                                               to write in — never a shell
+ *
+ *   - POST /mcp   JSON-RPC: initialize, tools/list, tools/call
  *   - GET  /mcp   405 (stateless; no SSE stream)
  *
- * Auth: every request must carry `Authorization: <MCP_TOKEN>` (a bare token
- * also works — the Bearer prefix is optional). Commands run as root, so keep
- * the token secret and stop the container when you don't need it:
- *   docker rm -f xecutr-mcp
+ * The scope is decided before any tool runs, so the brother's token cannot reach
+ * run_command at all — it is not in his tool list, and a call by name is refused
+ * rather than run. Nothing he can write leaves his own directory.
  *
  * Environment:
- *   MCP_TOKEN   required — the shared secret
- *   MCP_PORT    listen port (default 8888, loopback only; Caddy fronts it)
- *   MCP_CWD     working directory for commands (default /root/xecutr-app)
+ *   MCP_TOKEN           required — the owner's secret (a root shell)
+ *   MCP_BROTHER_TOKEN   optional — the brother's secret (data + workspace only)
+ *   MCP_BROTHER_SPACE   his directory          (default /srv/xecutr/brother)
+ *   MCP_PRICE_DATA      the candle files        (default /root/candlestick-research/data/clean)
+ *   MCP_PORT            listen port (default 8888, loopback only; Caddy fronts it)
+ *   MCP_CWD             working directory for commands (default /root/xecutr-app)
  */
 
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
 const { exec } = require('node:child_process');
 const crypto = require('node:crypto');
 
-const TOKEN = process.env.MCP_TOKEN || '';
+const OWNER_TOKEN = process.env.MCP_TOKEN || '';
+const BROTHER_TOKEN = process.env.MCP_BROTHER_TOKEN || '';
+const SPACE = path.resolve(process.env.MCP_BROTHER_SPACE || '/srv/xecutr/brother');
+const DATA = path.resolve(process.env.MCP_PRICE_DATA || '/root/candlestick-research/data/clean');
 const PORT = Number(process.env.MCP_PORT || '8888');
 const CWD = process.env.MCP_CWD || '/root/xecutr-app';
 const MAX_TIMEOUT_MS = 120000;
+/** What one reply may carry, and what one written file may hold. */
+const MAX_READ_BYTES = 1500000;
+const MAX_WRITE_BYTES = 1000000;
+const MAX_ROWS = 5000;
 
-if (!TOKEN) {
+if (!OWNER_TOKEN) {
   console.error('[mcp] MCP_TOKEN is required — refusing to start without a secret.');
   process.exit(1);
 }
@@ -38,24 +52,167 @@ const safeEqual = (a, b) => {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 };
 
-const authorized = (req) => {
+/** Which scope the request carries: 'owner', 'brother', or '' when it may not call. */
+const scopeOf = (req) => {
   const header = req.headers.authorization || '';
   const token = header.replace(/^Bearer\s+/i, '');
-  return safeEqual(token, TOKEN);
+  if (!token) return '';
+  if (safeEqual(token, OWNER_TOKEN)) return 'owner';
+  if (BROTHER_TOKEN && safeEqual(token, BROTHER_TOKEN)) return 'brother';
+  return '';
 };
+
+const text = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError });
+
+/* --------------------------------------------------------------------------
+ * the owner: one command, run as root
+ * ------------------------------------------------------------------------ */
 
 const runCommand = (command, timeoutSec) =>
   new Promise((resolve) => {
     const timeout = Math.min(Number(timeoutSec) || 60, MAX_TIMEOUT_MS / 1000);
     exec(command, { cwd: CWD, timeout: timeout * 1000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
-      resolve({
-        content: [{ type: 'text', text: `${stdout || ''}${stderr ? `\n[stderr]\n${stderr}` : ''}`.trimEnd() || '(no output)' }],
-        isError: Boolean(error),
-      });
+      resolve(text(`${stdout || ''}${stderr ? `\n[stderr]\n${stderr}` : ''}`.trimEnd() || '(no output)', Boolean(error)));
     });
   });
 
-const TOOLS = [
+/* --------------------------------------------------------------------------
+ * the brother: price data to read, and his own space to write in
+ * ------------------------------------------------------------------------ */
+
+/** One plain path segment; `..` and an absolute path never reach the filesystem. */
+const segment = (value) =>
+  /^[A-Za-z0-9._-]{1,80}$/.test(String(value || '')) && !/^\.\.?$/.test(value) ? String(value) : '';
+
+/** The candle files he may read: kraken_<SYMBOL>_<timeframe>.csv. */
+const datasets = () => {
+  let names = [];
+  try {
+    names = fs.readdirSync(DATA).filter((name) => /^kraken_[A-Za-z0-9]+_[0-9a-z]+\.csv$/.test(name));
+  } catch {
+    return [];
+  }
+  return names
+    .map((name) => {
+      const [, symbol, timeframe] = /^kraken_([A-Za-z0-9]+)_([0-9a-z]+)\.csv$/.exec(name);
+      const file = path.join(DATA, name);
+      const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+      const first = Number((lines[1] || '').split(',')[0]) || 0;
+      const last = Number((lines[lines.length - 1] || '').split(',')[0]) || 0;
+      return {
+        symbol,
+        timeframe,
+        file: name,
+        rows: Math.max(0, lines.length - 1),
+        bytes: fs.statSync(file).size,
+        from: first,
+        to: last,
+      };
+    })
+    .sort((a, b) => a.symbol.localeCompare(b.symbol) || a.timeframe.localeCompare(b.timeframe));
+};
+
+const labelled = (rows) =>
+  rows
+    .map((row) => `${row.symbol} ${row.timeframe} — ${row.rows} candles, ${row.bytes} bytes, ${row.from}..${row.to}`)
+    .join('\n');
+
+/**
+ * Candles for one symbol and timeframe, oldest first, as CSV with the header
+ * ts,o,h,l,c,v. `limit` keeps the most recent rows in the window, so asking for
+ * the latest few hundred candles never drags a whole file into the reply.
+ */
+const readPrices = (args = {}) => {
+  const symbol = String(args.symbol || '').toUpperCase();
+  const timeframe = String(args.timeframe || '').toLowerCase();
+  const match = datasets().find((set) => set.symbol === symbol && set.timeframe === timeframe);
+  if (!match) {
+    return text(`No candles for ${symbol || '?'} ${timeframe || '?'}. Available:\n${labelled(datasets())}`, true);
+  }
+
+  const from = Number(args.from) || 0;
+  const to = Number(args.to) || Number.MAX_SAFE_INTEGER;
+  const limit = Math.max(1, Math.min(Number(args.limit) || MAX_ROWS, MAX_ROWS));
+
+  const lines = fs.readFileSync(path.join(DATA, match.file), 'utf8').trim().split('\n');
+  const picked = [];
+  for (const line of lines.slice(1)) {
+    const ts = Number(line.split(',')[0]);
+    if (ts < from || ts > to) continue;
+    picked.push(line);
+  }
+
+  const tail = picked.slice(-limit);
+  if (!tail.length) return text(`No candles for ${symbol} ${timeframe} in that window.`, true);
+  return text(`${lines[0]}\n${tail.join('\n')}`);
+};
+
+/** A path inside his space, or '' when it would leave it. */
+const inSpace = (raw) => {
+  const parts = String(raw || '').split('/').filter(Boolean);
+  if (!parts.length || parts.length > 4) return '';
+  const safe = parts.map(segment);
+  if (safe.some((part) => !part)) return '';
+  const full = path.join(SPACE, ...safe);
+  return full.startsWith(`${SPACE}${path.sep}`) ? full : '';
+};
+
+const listSpace = () => {
+  const walk = (dir, prefix = '') => {
+    let rows = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (rows.length < 400) rows = rows.concat(walk(path.join(dir, entry.name), relative));
+        continue;
+      }
+      rows.push(`${relative} — ${fs.statSync(path.join(dir, entry.name)).size} bytes`);
+      if (rows.length >= 500) return rows;
+    }
+    return rows;
+  };
+  try {
+    const rows = walk(SPACE);
+    return text(rows.length ? rows.join('\n') : '(his space is empty)');
+  } catch (err) {
+    return text(`His space could not be listed: ${err.message}`, true);
+  }
+};
+
+const readSpaceFile = (args = {}) => {
+  const full = inSpace(args.path);
+  if (!full) return text('Give a path inside your space, like notes/idea.md.', true);
+  try {
+    const stat = fs.statSync(full);
+    if (stat.size > MAX_READ_BYTES) return text(`That file is ${stat.size} bytes — too large to read.`, true);
+    return text(fs.readFileSync(full, 'utf8'));
+  } catch {
+    return text(`No file at ${args.path} in your space.`, true);
+  }
+};
+
+const writeSpaceFile = (args = {}) => {
+  const full = inSpace(args.path);
+  if (!full) return text('Give a path inside your space, like notes/idea.md.', true);
+  const content = typeof args.content === 'string' ? args.content : '';
+  const bytes = Buffer.byteLength(content);
+  if (bytes > MAX_WRITE_BYTES) {
+    return text(`That file is ${bytes} bytes — the limit is ${MAX_WRITE_BYTES}.`, true);
+  }
+  try {
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+    return text(`Wrote ${bytes} bytes to ${args.path}.`);
+  } catch (err) {
+    return text(`Could not write ${args.path}: ${err.message}`, true);
+  }
+};
+
+/* --------------------------------------------------------------------------
+ * the tool lists, one per scope
+ * ------------------------------------------------------------------------ */
+
+const OWNER_TOOLS = [
   {
     name: 'run_command',
     description:
@@ -72,8 +229,68 @@ const TOOLS = [
   },
 ];
 
-/** JSON-RPC result or error for one request. */
-const handle = async (message) => {
+const BROTHER_TOOLS = [
+  {
+    name: 'list_datasets',
+    description:
+      'List the Kraken candle datasets: symbol, timeframe (1d or 4h), rows, size, and the first and last timestamp. Start here.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'read_prices',
+    description:
+      'Read candles for one symbol and timeframe (XBT, ETH, SOL, ADA, XRP at 1d or 4h), oldest first, as CSV ' +
+      'with the header ts,o,h,l,c,v (ts in unix seconds). Bounded to 5000 rows; the last ones in the window are returned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        symbol: { type: 'string', description: 'XBT, ETH, SOL, ADA or XRP.' },
+        timeframe: { type: 'string', description: '1d or 4h.' },
+        from: { type: 'number', description: 'Only candles at or after this unix second (optional).' },
+        to: { type: 'number', description: 'Only candles at or before this unix second (optional).' },
+        limit: { type: 'number', description: 'Most rows to return (default and max 5000).' },
+      },
+      required: ['symbol', 'timeframe'],
+    },
+  },
+  {
+    name: 'list_workspace',
+    description: 'List the files in your own space — where a bot is built — with their sizes.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'read_workspace_file',
+    description: 'Read one file from your own space, by a path like notes/idea.md.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Path inside your space, up to four folders deep.' } },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'write_workspace_file',
+    description:
+      'Write one file in your own space — code, notes, results. Folders are created as needed, the file is ' +
+      'replaced if it exists, and nothing outside your space can be written.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path inside your space, like bot/backtest.py.' },
+        content: { type: 'string', description: 'The whole file.' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+];
+
+const toolsFor = (scope) => (scope === 'owner' ? OWNER_TOOLS : BROTHER_TOOLS);
+
+/* --------------------------------------------------------------------------
+ * request handling
+ * ------------------------------------------------------------------------ */
+
+/** JSON-RPC result or error for one request, for the scope the token carries. */
+const handle = async (message, scope) => {
   const { id, method, params } = message;
   try {
     if (method === 'initialize') {
@@ -82,18 +299,35 @@ const handle = async (message) => {
         result: {
           protocolVersion: params?.protocolVersion || '2025-03-26',
           capabilities: { tools: {} },
-          serverInfo: { name: 'xecutr-vps', version: '1.0.0' },
+          serverInfo: { name: scope === 'brother' ? 'xecutr-brother' : 'xecutr-vps', version: '1.1.0' },
         },
       };
     }
     if (method === 'tools/list') {
-      return { id, result: { tools: TOOLS } };
+      return { id, result: { tools: toolsFor(scope) } };
     }
     if (method === 'tools/call') {
-      if (params?.name !== 'run_command') {
-        return { id, error: { code: -32602, message: `Unknown tool ${params?.name}` } };
+      const name = params?.name;
+      // A tool of the other scope is refused by name too: the token decides
+      // what exists here, not the request body.
+      if (!toolsFor(scope).some((tool) => tool.name === name)) {
+        return {
+          id,
+          error: {
+            code: -32602,
+            message: `Unknown tool ${name} for this token. Available: ${toolsFor(scope).map((t) => t.name).join(', ')}`,
+          },
+        };
       }
-      const result = await runCommand(params?.arguments?.command || '', params?.arguments?.timeout);
+
+      const args = params?.arguments || {};
+      let result;
+      if (name === 'run_command') result = await runCommand(args.command || '', args.timeout);
+      else if (name === 'list_datasets') result = text(labelled(datasets()) || 'No price data is on this server.');
+      else if (name === 'read_prices') result = readPrices(args);
+      else if (name === 'list_workspace') result = listSpace();
+      else if (name === 'read_workspace_file') result = readSpaceFile(args);
+      else result = writeSpaceFile(args);
       return { id, result };
     }
     if (method?.startsWith('notifications/')) return null; // notifications expect no reply
@@ -109,12 +343,10 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // The integration's key may carry a Bearer prefix or not — both are accepted.
-  const header = req.headers.authorization || '';
-  const ok = authorized(req);
-  console.error(`[mcp] ${req.method} ${req.url} auth=${ok ? 'ok' : 'FAIL'}`);
+  const scope = scopeOf(req);
+  console.error(`[mcp] ${req.method} ${req.url} scope=${scope || 'FAIL'}`);
 
-  if (!ok) {
+  if (!scope) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ error: 'unauthorized' }));
     return;
@@ -153,12 +385,12 @@ const server = http.createServer((req, res) => {
 
     // A batch is answered with one JSON array; a single message with one object.
     if (Array.isArray(body)) {
-      const replies = (await Promise.all(body.map(handle))).filter(Boolean);
+      const replies = (await Promise.all(body.map((message) => handle(message, scope)))).filter(Boolean);
       respond(replies);
       return;
     }
 
-    const reply = await handle(body);
+    const reply = await handle(body, scope);
     if (!reply) {
       res.writeHead(202).end(); // a notification: no body expected
       return;
@@ -167,6 +399,15 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// His directory exists even on a fresh box, so the first write never fails.
+try {
+  fs.mkdirSync(SPACE, { recursive: true });
+} catch (err) {
+  console.error(`[mcp] could not create ${SPACE}: ${err.message}`);
+}
+
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[mcp] listening on 127.0.0.1:${PORT} — commands run from ${CWD}`);
+  console.log(
+    `[mcp] listening on 127.0.0.1:${PORT} — owner: shell; brother: ${BROTHER_TOKEN ? 'prices + his space' : 'not set'}`,
+  );
 });
