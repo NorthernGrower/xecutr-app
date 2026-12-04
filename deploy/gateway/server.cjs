@@ -288,6 +288,27 @@ const refuse = (res, status, error) => {
 };
 
 /**
+ * GET /api/share — the guest scope's credential, for the admin's own page.
+ *
+ * It is a secret, so it is reachable only on loopback (the app's server, which
+ * asks as the signed-in admin) or with the deployment token — never from the
+ * internet, and never in the app's bundle: the value is read from this
+ * container's environment when the page asks.
+ */
+const shareStatus = (req, res) => {
+  const token = process.env.MCP_BROTHER_TOKEN || '';
+  const body = JSON.stringify({
+    ok: Boolean(token),
+    endpoint: `https://${process.env.APP_DOMAIN || 'xecutr.cloud'}/mcp`,
+    token,
+    space: process.env.MCP_BROTHER_SPACE || '/srv/xecutr/brother',
+    error: token ? '' : 'MCP_BROTHER_TOKEN is not set on the server.',
+  });
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+  res.end(body);
+};
+
+/**
  * One REA inspection (POST /api/rea): a public repository, cloned shallow and
  * read by the reverse-engineering CLI on this machine. It spends a minute or two
  * of CPU and disk, which is why a forwarded caller needs the token for it.
@@ -327,7 +348,7 @@ const gatewayOwned = (pathname) => {
   if (pathname === '/api/providers' || pathname === '/api/uploads') return true;
   if (pathname === '/api/telegram') return true;
   if (pathname === '/api/project-files' || pathname === '/api/project-work') return true;
-  if (pathname === '/api/rea') return true;
+  if (pathname === '/api/rea' || pathname === '/api/share') return true;
   return pathname.startsWith('/api/media/');
 };
 
@@ -1231,6 +1252,8 @@ const server = http.createServer((req, res) => {
     run(chatTurn)(req, res);
   } else if (pathname === '/api/rea' && req.method === 'POST') {
     run(reaInspect)(req, res);
+  } else if (pathname === '/api/share' && req.method === 'GET') {
+    run(shareStatus)(req, res);
   } else if (pathname.startsWith('/api/higgs/')) {
     // The studio's platform contract, answered from the media service.
     run((request, response) => higgs.handle(pathname, request, response))(req, res);

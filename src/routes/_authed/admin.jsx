@@ -11,6 +11,7 @@ import { PUBLISH } from "@/lib/publish";
 import { mergeCatalog, mergeRouting } from "@/lib/catalog";
 import { SITE_KEYS, SITE_KEY_NOTES } from "@/lib/server-keys";
 import { SHARE } from "@/lib/share";
+import { revealShareToken } from "@/lib/share-token";
 import { xecutrCatalog, xecutrHealth } from "@/lib/chat";
 
 export const Route = createFileRoute("/_authed/admin")({
@@ -43,6 +44,10 @@ function AdminPage() {
   const [usageError, setUsageError] = useState(null);
   // What the gateway says decides a route — null until it has answered.
   const [routing, setRouting] = useState(null);
+  // The guest's token is a secret: it is only fetched when asked for, and it is
+  // forgotten when the page is reloaded rather than kept in this browser.
+  const [shareToken, setShareToken] = useState(null);
+  const [revealBusy, setRevealBusy] = useState(false);
   // Every provider the gateway can reach right now, in the order the chain
   // tries them — undefined while reading, empty when nothing answered.
   const [chain, setChain] = useState(undefined);
@@ -254,6 +259,62 @@ function AdminPage() {
                     {copied === "share-token" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                     {copied === "share-token" ? "copied" : "copy"}
                   </button>
+                </div>
+              </div>
+
+              <div>
+                <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+                  the guest&apos;s token
+                </p>
+                {shareToken?.ok ? (
+                  <div className="mt-1.5 flex items-start gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded-sm border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[#dfe6ee]">
+                      {shareToken.token}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copy(shareToken.token, "share-token")}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-[#e0f7ff]/30 bg-[#e0f7ff]/[0.05] px-2.5 font-display text-[10px] font-semibold uppercase tracking-[0.14em] text-[#e0f7ff] transition hover:bg-[#e0f7ff]/[0.14]"
+                    >
+                      {copied === "share-token" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      {copied === "share-token" ? "copied" : "copy"}
+                    </button>
+                  </div>
+                ) : shareToken ? (
+                  <p className="mt-1 font-body text-[12.5px] leading-relaxed text-red-300">{shareToken.error}</p>
+                ) : (
+                  <p className="mt-1 font-body text-[12px] leading-relaxed text-muted-foreground">
+                    A secret: it is only read when you ask, from the server, and this browser then
+                    holds it — nothing in the app carries it.
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (shareToken) {
+                        setShareToken(null);
+                        return;
+                      }
+                      setRevealBusy(true);
+                      try {
+                        const result = await revealShareToken();
+                        setShareToken(
+                          result?.ok ? result : { ok: false, error: result?.error || "The gateway did not answer." },
+                        );
+                      } catch (err) {
+                        setShareToken({ ok: false, error: String(err?.message || err) });
+                      } finally {
+                        setRevealBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-sm border border-[#e0f7ff]/35 bg-[#e0f7ff]/[0.06] px-3 py-1.5 font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-[#e0f7ff] transition hover:bg-[#e0f7ff]/[0.14]"
+                  >
+                    {revealBusy ? "reading…" : shareToken ? "hide it" : "show the token"}
+                  </button>
+                  <span className="font-body text-[11px] leading-relaxed text-muted-foreground">
+                    give it to him, then reload this page — it is not kept
+                  </span>
                 </div>
               </div>
 

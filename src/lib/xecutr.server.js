@@ -330,3 +330,21 @@ export async function postRea(target) {
     return { ok: false, target, error: String(err?.message || err) };
   }
 }
+
+
+/**
+ * GET /api/share — the guest scope's credential, asked for by the admin's page.
+ * The gateway holds the value in its environment, so the app never carries it.
+ */
+export async function fetchShareToken() {
+  try {
+    const res = await gateway("/api/share", { method: "GET" });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      return { ok: false, error: refusal(res.status, detail) };
+    }
+    return await res.json();
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+}
