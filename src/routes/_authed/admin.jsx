@@ -10,6 +10,7 @@ import { CONTEXT_TOKENS } from "@/lib/context";
 import { PUBLISH } from "@/lib/publish";
 import { mergeCatalog, mergeRouting } from "@/lib/catalog";
 import { SITE_KEYS, SITE_KEY_NOTES } from "@/lib/server-keys";
+import { SHARE } from "@/lib/share";
 import { xecutrCatalog, xecutrHealth } from "@/lib/chat";
 
 export const Route = createFileRoute("/_authed/admin")({
@@ -197,6 +198,73 @@ function AdminPage() {
 
               <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed">
                 {SITE_KEY_NOTES.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </ul>
+            </div>
+          </Card>
+
+          <Card icon={Users} title="sharing · a guest's agent">
+            <div className="space-y-3 font-body text-[13px] leading-relaxed text-[#eef3f8]">
+              <p className="text-muted-foreground">
+                A second MCP scope on the same endpoint: a guest's token reads the price data and
+                writes in its own space on the server — and never reaches a shell. The owner's token
+                still gets the shell, and none of this changes the app's own turns.
+              </p>
+
+              <div className="flex items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-sm border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-[11px] text-[#dfe6ee]">
+                  {SHARE.endpoint}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => copy(SHARE.endpoint, "share-endpoint")}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-[#e0f7ff]/30 bg-[#e0f7ff]/[0.05] px-2.5 font-display text-[10px] font-semibold uppercase tracking-[0.14em] text-[#e0f7ff] transition hover:bg-[#e0f7ff]/[0.14]"
+                >
+                  {copied === "share-endpoint" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  {copied === "share-endpoint" ? "copied" : "copy"}
+                </button>
+              </div>
+
+              <ul className="list-disc space-y-1 pl-5 text-[12.5px]">
+                {SHARE.tools.map((tool) => (
+                  <li key={tool}>{tool}</li>
+                ))}
+              </ul>
+
+              <p className="text-muted-foreground">
+                Its writes stop at <span className="font-mono text-[11.5px]">{SHARE.space}</span>, and
+                its token is in <span className="font-mono text-[11.5px]">{SHARE.tokenFile}</span> on
+                the server — read it there and hand it over; it never travels through this app.
+              </p>
+
+              <div>
+                <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted-foreground">
+                  read the guest token on the server
+                </p>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate rounded-sm border border-white/10 bg-black/40 px-2 py-1.5 font-mono text-[11px] text-[#dfe6ee]">
+                    {SHARE.tokenCommand}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => copy(SHARE.tokenCommand, "share-token")}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-sm border border-[#e0f7ff]/30 bg-[#e0f7ff]/[0.05] px-2.5 font-display text-[10px] font-semibold uppercase tracking-[0.14em] text-[#e0f7ff] transition hover:bg-[#e0f7ff]/[0.14]"
+                  >
+                    {copied === "share-token" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    {copied === "share-token" ? "copied" : "copy"}
+                  </button>
+                </div>
+              </div>
+
+              <ol className="list-decimal space-y-1.5 pl-5">
+                {SHARE.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+
+              <ul className="list-disc space-y-1 pl-5 text-[12.5px] leading-relaxed">
+                {SHARE.notes.map((note) => (
                   <li key={note}>{note}</li>
                 ))}
               </ul>

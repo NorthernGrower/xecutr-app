@@ -101,6 +101,19 @@ export const HELP = [
     ],
   },
   {
+    id: "share",
+    title: "Sharing the server",
+    intro:
+      "A second MCP scope lets someone else's agent read the price data and write in its own space — and never reach a shell.",
+    steps: [
+      "One endpoint serves both: https://xecutr.cloud/mcp. The token decides what a call may do, so a wrong token gets 401 and nothing else.",
+      "The owner's token answers run_command (a shell). A guest's token answers only five tools: list_datasets, read_prices, list_workspace, read_workspace_file and write_workspace_file.",
+      "Its prices are the Kraken candles on this server — XBT, ETH, SOL, ADA and XRP at 1d and 4h — as CSV (ts,o,h,l,c,v), up to 5,000 rows, oldest first.",
+      "Its writes stop at the shared space: folders are created, a file is replaced, and a path with “..” is refused. Nothing it writes is read by this app.",
+      "The token lives in a root-only file on the server; /admin says how to read it and how to add the connector in ChatGPT. It never travels through this app.",
+    ],
+  },
+  {
     id: "images",
     title: "Images in the prompt",
     intro: "Paste or attach a picture and the model describes and reasons about it.",
