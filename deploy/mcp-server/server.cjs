@@ -52,14 +52,28 @@ const safeEqual = (a, b) => {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 };
 
-/** Which scope the request carries: 'owner', 'brother', or '' when it may not call. */
-const scopeOf = (req) => {
-  const header = req.headers.authorization || '';
-  const token = header.replace(/^Bearer\s+/i, '');
+const scopeFromToken = (token) => {
   if (!token) return '';
   if (safeEqual(token, OWNER_TOKEN)) return 'owner';
   if (BROTHER_TOKEN && safeEqual(token, BROTHER_TOKEN)) return 'brother';
   return '';
+};
+
+/**
+ * Which scope the request carries: the token in the header, or in the path.
+ *
+ * A client that cannot send an Authorization header — ChatGPT's custom connector
+ * with no authentication — puts the token in the URL instead, as
+ * /mcp/<token>. Caddy passes /mcp* through untouched, so both arrive here.
+ */
+const scopeOf = (req) => {
+  const header = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const fromHeader = scopeFromToken(header);
+  if (fromHeader) return fromHeader;
+
+  const parts = String(req.url || '').split('?')[0].split('/').filter(Boolean);
+  const pathToken = parts.length === 2 && parts[0] === 'mcp' ? parts[1] : '';
+  return scopeFromToken(pathToken);
 };
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError });
@@ -353,7 +367,9 @@ const server = http.createServer((req, res) => {
   }
 
   const scope = scopeOf(req);
-  console.error(`[mcp] ${req.method} ${req.url} scope=${scope || 'FAIL'}`);
+  // A token in the path must not reach the log: name the shape, not the URL.
+  const labelled = String(req.url || '').startsWith('/mcp/') ? '/mcp/<token>' : req.url;
+  console.error(`[mcp] ${req.method} ${labelled} scope=${scope || 'FAIL'}`);
 
   if (!scope) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
