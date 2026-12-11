@@ -72,7 +72,10 @@ const scopeOf = (req) => {
   if (fromHeader) return fromHeader;
 
   const parts = String(req.url || '').split('?')[0].split('/').filter(Boolean);
-  const pathToken = parts.length === 2 && parts[0] === 'mcp' ? parts[1] : '';
+  // /mcp/<token>, /prices/<token>, /datasets/<token> — a client that cannot
+  // send a header, which is how ChatGPT's connector works and how curl is
+  // easiest; the route and the token are two segments, nothing else.
+  const pathToken = parts.length === 2 && ['mcp', 'prices', 'datasets'].includes(parts[0]) ? parts[1] : '';
   return scopeFromToken(pathToken);
 };
 
@@ -362,7 +365,41 @@ const handle = async (message, scope) => {
 
 const server = http.createServer((req, res) => {
   if (req.method === 'GET') {
-    res.writeHead(405, { Allow: 'POST' }).end();
+    // A plain GET is what a bot can use: a trading bot can fetch a URL in one
+    // line, where JSON-RPC is a handshake nobody wants to write. Same token,
+    // same scopes, same bounds as the tools — a shell never appears here.
+    const url = new URL(req.url || '/', 'http://localhost');
+    const parts = url.pathname.split('/').filter(Boolean);
+    const route = parts[0] || '';
+    const scope = scopeOf(req);
+    const labelledPath = parts.length === 2 ? `/${route}/<token>` : url.pathname;
+    console.error(`[mcp] GET ${labelledPath} scope=${scope || 'FAIL'}`);
+
+    if (!scope) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (route === 'datasets') {
+      const body = labelled(datasets()) || 'No price data is on this server.';
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(body);
+      return;
+    }
+    if (route === 'prices') {
+      const result = readPrices({
+        symbol: url.searchParams.get('symbol') || '',
+        timeframe: url.searchParams.get('timeframe') || '',
+        from: url.searchParams.get('from') || undefined,
+        to: url.searchParams.get('to') || undefined,
+        limit: url.searchParams.get('limit') || undefined,
+      });
+      res.writeHead(result.isError ? 400 : 200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(result.content[0].text);
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'not found' }));
     return;
   }
 
