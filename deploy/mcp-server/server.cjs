@@ -405,8 +405,8 @@ const server = http.createServer((req, res) => {
 
   const scope = scopeOf(req);
   // A token in the path must not reach the log: name the shape, not the URL.
-  const labelled = String(req.url || '').startsWith('/mcp/') ? '/mcp/<token>' : req.url;
-  console.error(`[mcp] ${req.method} ${labelled} scope=${scope || 'FAIL'}`);
+  const shown = String(req.url || '').startsWith('/mcp/') ? '/mcp/<token>' : req.url;
+  console.error(`[mcp] ${req.method} ${shown} scope=${scope || 'FAIL'}`);
 
   if (!scope) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
