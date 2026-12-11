@@ -75,9 +75,92 @@ const scopeOf = (req) => {
   // /mcp/<token>, /prices/<token>, /datasets/<token> — a client that cannot
   // send a header, which is how ChatGPT's connector works and how curl is
   // easiest; the route and the token are two segments, nothing else.
-  const pathToken = parts.length === 2 && ['mcp', 'prices', 'datasets'].includes(parts[0]) ? parts[1] : '';
+  const pathToken = parts.length === 2 && ['mcp', 'prices', 'datasets', 'workspace'].includes(parts[0]) ? parts[1] : '';
   return scopeFromToken(pathToken);
 };
+
+/**
+ * The routes as an OpenAPI document, for a ChatGPT "Action" — the way a Plus
+ * account reaches this server when its chat has no custom-connector setting.
+ * It describes the paths only; every call still needs the guest's token.
+ */
+const openapi = () => ({
+  openapi: '3.1.0',
+  info: {
+    title: 'Xecutr price data',
+    version: '1.0.0',
+    description:
+      'Kraken candles and a private space. Read the symbols with /datasets, then fetch candles with /prices. ' +
+      'Write code or notes with POST /workspace, and read them back with GET /workspace.',
+  },
+  servers: [{ url: `https://${process.env.APP_DOMAIN || 'xecutr.cloud'}` }],
+  security: [{ bearer: [] }],
+  components: {
+    securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
+  },
+  paths: {
+    '/datasets': {
+      get: {
+        operationId: 'listDatasets',
+        summary: 'List the candle datasets',
+        responses: {
+          200: {
+            description: 'One line per symbol and timeframe',
+            content: { 'text/plain': { schema: { type: 'string' } } },
+          },
+        },
+      },
+    },
+    '/prices': {
+      get: {
+        operationId: 'readPrices',
+        summary: 'Candles as CSV, oldest first',
+        parameters: [
+          { name: 'symbol', in: 'query', required: true, schema: { type: 'string', enum: ['XBT', 'ETH', 'SOL', 'ADA', 'XRP'] } },
+          { name: 'timeframe', in: 'query', required: true, schema: { type: 'string', enum: ['1d', '4h'] } },
+          { name: 'from', in: 'query', required: false, schema: { type: 'integer' }, description: 'Unix seconds' },
+          { name: 'to', in: 'query', required: false, schema: { type: 'integer' }, description: 'Unix seconds' },
+          { name: 'limit', in: 'query', required: false, schema: { type: 'integer', default: 500, maximum: 5000 } },
+        ],
+        responses: {
+          200: {
+            description: 'CSV with the header ts,o,h,l,c,v',
+            content: { 'text/csv': { schema: { type: 'string' } } },
+          },
+          400: { description: 'No candles for that symbol and timeframe' },
+        },
+      },
+    },
+    '/workspace': {
+      get: {
+        operationId: 'listWorkspace',
+        summary: 'List the files in the private space',
+        parameters: [{ name: 'path', in: 'query', required: false, schema: { type: 'string' }, description: 'One file to read instead of listing' }],
+        responses: { 200: { description: 'A file list, or one file', content: { 'text/plain': { schema: { type: 'string' } } } } },
+      },
+      post: {
+        operationId: 'writeWorkspace',
+        summary: 'Write one file in the private space',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  path: { type: 'string', description: 'Like bot/backtest.py — four folders deep at most' },
+                  content: { type: 'string', description: 'The whole file' },
+                },
+                required: ['path', 'content'],
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'How many bytes were written', content: { 'application/json': { schema: { type: 'object' } } } } },
+      },
+    },
+  },
+});
 
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError });
 
@@ -371,6 +454,16 @@ const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const parts = url.pathname.split('/').filter(Boolean);
     const route = parts[0] || '';
+
+    // The schema is a description, not data: it needs no token, so a ChatGPT
+    // Action can import it before the token is pasted in.
+    if (route === 'openapi.json') {
+      const body = JSON.stringify(openapi());
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) });
+      res.end(body);
+      return;
+    }
+
     const scope = scopeOf(req);
     const labelledPath = parts.length === 2 ? `/${route}/<token>` : url.pathname;
     console.error(`[mcp] GET ${labelledPath} scope=${scope || 'FAIL'}`);
@@ -378,6 +471,19 @@ const server = http.createServer((req, res) => {
     if (!scope) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    if (route === 'workspace') {
+      const path = url.searchParams.get('path') || '';
+      if (path) {
+        const file = readSpaceFile({ path });
+        res.writeHead(file.isError ? 404 : 200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(file.content[0].text);
+        return;
+      }
+      const list = listSpace();
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(list.content[0].text);
       return;
     }
     if (route === 'datasets') {
@@ -403,10 +509,36 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // A ChatGPT Action writes a file through a plain POST; MCP itself posts JSON-RPC
+  // to /mcp. Both are the same scope check, and neither can reach a shell.
+  const incoming = new URL(req.url || '/', 'http://localhost');
+  if (incoming.pathname.replace(/\/+$/, '') === '/workspace') {
+    const scope = scopeOf(req);
+    console.error(`[mcp] POST /workspace scope=${scope || 'FAIL'}`);
+    if (!scope) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'unauthorized' }));
+      return;
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      let body = {};
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Send a JSON body.' }));
+        return;
+      }
+      const written = writeSpaceFile({ path: body.path, content: body.content });
+      res.writeHead(written.isError ? 400 : 200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: !written.isError, message: written.content[0].text }));
+    });
+    return;
+  }
+
   const scope = scopeOf(req);
-  // A token in the path must not reach the log: name the shape, not the URL.
-  const shown = String(req.url || '').startsWith('/mcp/') ? '/mcp/<token>' : req.url;
-  console.error(`[mcp] ${req.method} ${shown} scope=${scope || 'FAIL'}`);
 
   if (!scope) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
