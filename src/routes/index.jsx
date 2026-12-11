@@ -11,6 +11,7 @@ import { ProjectCard } from "@/components/workspace/ProjectCard";
 import ImportRepoDialog from "@/components/projects/ImportRepoDialog";
 import Panel from "@/components/workspace/Panel";
 import ModelPicker from "@/components/workspace/ModelPicker";
+import ReaInspect from "@/components/workspace/ReaInspect";
 import { xecutrCatalog } from "@/lib/chat";
 import { mergeCatalog } from "@/lib/catalog";
 import { readKeys, saveSettings } from "@/lib/providers";
@@ -190,6 +191,7 @@ function WorkspaceEntry() {
                 placeholder="e.g. build a Python CLI that renames photos by capture date"
                 footer={
                   <div className="flex flex-wrap items-center gap-2">
+                    <ReaInspect onEvidence={setPrompt} />
                     <ModelPicker
                       providers={providers}
                       value={choice}

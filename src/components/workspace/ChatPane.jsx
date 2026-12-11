@@ -18,6 +18,7 @@ import { imageAttachment, imageFilesFrom } from "@/lib/images";
 import { fileBlocks, textOfMessage } from "@/lib/text-segments";
 import { addTrialMessage } from "@/lib/trial";
 import { reaInspect, reaMessage } from "@/lib/rea";
+import ReaInspect from "@/components/workspace/ReaInspect";
 
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const MAX_INSPECT = 8 * 1024 * 1024;
@@ -938,6 +939,7 @@ export default function ChatPane({
               >
                 rea {reaOn ? "on" : "off"}
               </button>
+              <ReaInspect onEvidence={setPrompt} label="inspect" />
               <ModelPicker
                 providers={providers}
                 value={settings}
