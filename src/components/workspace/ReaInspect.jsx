@@ -1,14 +1,19 @@
 import { useState } from "react";
 import { Search } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { reaInspect, reaMessage } from "@/lib/rea";
+import { reaInspect, reaInspectWeb, reaMessage, reaWebMessage } from "@/lib/rea";
+
+/** github.com/owner/repo — anything else that looks like a URL is a web page. */
+const GITHUB_REPO = /^https?:\/\/(www\.)?github\.com\/[^/\s]+\/[^/\s]+/i;
+const WEB_URL = /^https?:\/\/\S+$/i;
 
 /**
  * The reverse-engineering button, always there.
  *
  * The model can ask for an inspection with a [[rea: …]] line, but a small model
- * forgets to, so this runs one on demand: name a repository, REA clones and reads
- * it on the server, and the evidence lands in the prompt for you to send.
+ * forgets to, so this runs one on demand: a repository is cloned and read on the
+ * server, a URL is fetched and read, and the evidence lands in the prompt for you
+ * to send.
  *
  * It opens a dialog rather than a popover: on a phone a panel anchored to the
  * prompt is clipped by the keyboard, and this needs one field and one button.
@@ -22,19 +27,38 @@ export default function ReaInspect({ onEvidence, label = "reverse-engineer" }) {
   const run = async () => {
     const value = target.trim();
     if (!value || busy) return;
+
+    const isRepo = GITHUB_REPO.test(value) || /^[^/\s]+\/[^/\s]+$/.test(value);
+    const isWeb = !isRepo && WEB_URL.test(value);
+    if (!isRepo && !isWeb) {
+      setError("Give a repository as owner/name, or a full URL starting with https://.");
+      return;
+    }
+
     setBusy(true);
     setError("");
     try {
-      const result = await reaInspect({ data: { target: value } });
-      if (!result?.ok) {
-        setError(result?.error || "REA could not inspect that repository.");
-        return;
+      if (isWeb) {
+        const result = await reaInspectWeb({ data: { url: value } });
+        if (!result?.ok) {
+          setError(result?.error || "That page could not be read.");
+          return;
+        }
+        onEvidence?.(reaWebMessage(result.target || value, result.evidence || ""));
+      } else {
+        const result = await reaInspect({ data: { target: value } });
+        if (!result?.ok) {
+          setError(result?.error || "REA could not inspect that repository.");
+          return;
+        }
+        onEvidence?.(reaMessage(result.target || value, result.evidence || ""));
       }
-      onEvidence?.(reaMessage(result.target || value, result.evidence || ""));
       setOpen(false);
       setTarget("");
     } catch (err) {
-      setError(String(err?.message || err));
+      // A field rule that fails server-side arrives as a message, not a stack.
+      const message = String(err?.message || err);
+      setError(message.length > 240 ? "That entry is too long. Give owner/repo or one URL." : message);
     } finally {
       setBusy(false);
     }
@@ -62,8 +86,8 @@ export default function ReaInspect({ onEvidence, label = "reverse-engineer" }) {
               reverse-engineer
             </DialogTitle>
             <DialogDescription className="font-body text-[12.5px] leading-relaxed text-muted-foreground">
-              A public repository is cloned and read on the server, then the evidence goes into your
-              prompt — you decide what to ask with it. A minute or two.
+              A public repository is cloned and read on the server, or a web address is fetched and
+              read. Either way the evidence goes into your prompt — you decide what to ask with it.
             </DialogDescription>
           </DialogHeader>
 
@@ -81,7 +105,7 @@ export default function ReaInspect({ onEvidence, label = "reverse-engineer" }) {
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="go"
-            placeholder="owner/repo or a GitHub link"
+            placeholder="owner/repo, or https://a-site.com/page"
             className="h-10 w-full rounded-sm border border-white/10 bg-[#111] px-3 font-mono text-[13px] text-white outline-none focus:border-[#b0c4de]/50"
           />
 

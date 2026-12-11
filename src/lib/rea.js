@@ -38,3 +38,35 @@ export const reaInspect = createServerFn({ method: "POST" })
   .middleware([requireUser])
   .validator(z.object({ target: z.string().min(3).max(140) }))
   .handler(({ data }) => postRea(data.target));
+
+/**
+ * A web page instead of a repository.
+ *
+ * REA's own web analysis drives a CDP browser, which this server does not run,
+ * so a URL is read the way the app's own inspector reads one: the page is
+ * fetched and its markup, scripts, frameworks and endpoints are reported. It is
+ * a static look, not a debugger — the evidence says what it could and could not
+ * see.
+ */
+export const reaInspectWeb = createServerFn({ method: "POST" })
+  .middleware([requireUser])
+  .validator(z.object({ url: z.string().min(8).max(2000) }))
+  .handler(async ({ data }) => {
+    const { analyzeWebsite } = await import("@/lib/inspect/website");
+    try {
+      const report = await analyzeWebsite(data.url);
+      if (report?.error) return { ok: false, error: report.error };
+      return {
+        ok: true,
+        target: report.target || data.url,
+        evidence: JSON.stringify(report, null, 2).slice(0, 6000),
+      };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    }
+  });
+
+/** The message a person sends back once web evidence has arrived. */
+export function reaWebMessage(url, evidence) {
+  return `What a static read of ${url} shows:\n\`\`\`json\n${evidence}\n\`\`\`\n\nUse it to answer what I asked, and say which parts are uncertain.`;
+}
